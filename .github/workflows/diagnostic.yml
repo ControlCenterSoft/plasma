@@ -1,0 +1,15 @@
+name: Runner diagnostic
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/diagnostic.yml'
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Python runtime
+        run: |
+          python3 --version
+          python3 -c "print('Plasma runner ready')"
