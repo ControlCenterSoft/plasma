@@ -95,3 +95,13 @@ class CompactCache:
                 self.evictions += 1
             self._items[identity] = value
         return value
+
+    def lookup(self, identity: str) -> CompactExpert | None:
+        """Return a cached immutable payload without reading the backing file."""
+        if not identity:
+            raise ValueError("empty content identity")
+        item = self._items.get(identity)
+        if item is not None:
+            self.hits += 1
+            self._items.move_to_end(identity)
+        return item
