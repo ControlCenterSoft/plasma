@@ -62,15 +62,19 @@ class PinnedCache(Generic[T]):
                 self._items.move_to_end(key)
             else:
                 self.misses += 1
+                reclaimable = sum(item.size for item in self._items.values()
+                                  if item.pins == 0)
+                if self._used + size - reclaimable > self.capacity_bytes:
+                    raise MemoryError("all available cache space is pinned")
+                # Load first: a failed factory must not evict healthy entries.
+                # This may temporarily increase process RSS above the cache budget.
+                value = factory()
                 while self._used + size > self.capacity_bytes:
-                    victim = next((name for name, item in self._items.items()
-                                   if item.pins == 0), None)
-                    if victim is None:
-                        raise MemoryError("all available cache space is pinned")
+                    victim = next(name for name, item in self._items.items()
+                                  if item.pins == 0)
                     removed = self._items.pop(victim)
                     self._used -= removed.size
                     self.evictions += 1
-                value = factory()
                 entry = _Entry(value, size)
                 self._items[key] = entry
                 self._used += size
