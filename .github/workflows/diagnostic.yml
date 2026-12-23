@@ -4,12 +4,29 @@ on:
   push:
     paths:
       - '.github/workflows/diagnostic.yml'
+permissions: {}
 jobs:
-  smoke:
-    runs-on: ubuntu-latest
+  linux-24:
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Python runtime
+      - name: Shell-only smoke test
+        shell: bash
         run: |
+          set -euo pipefail
+          echo "Plasma runner startup: $RUNNER_OS / $RUNNER_ARCH"
+          test -n "$RUNNER_OS"
+          command -v python3
           python3 --version
-          python3 -c "print('Plasma runner ready')"
+  linux-22:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Shell-only smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Plasma alternate runner: $RUNNER_OS / $RUNNER_ARCH"
+          test -n "$RUNNER_OS"
+          command -v python3
+          python3 --version
