@@ -30,3 +30,12 @@ jobs:
           test -n "$RUNNER_OS"
           command -v python3
           python3 --version
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - name: PowerShell-only smoke test
+        shell: pwsh
+        run: |
+          Write-Host "Plasma Windows runner startup"
+          python --version
