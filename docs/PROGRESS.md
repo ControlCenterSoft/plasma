@@ -23,13 +23,15 @@ only its named narrow gate; it does not prove the product works end to end.
 | KV cache and serving API | 10 | Concurrent requests retain independent contexts and stream safely |
 | Hardware parity and regression | 10 | Repeatable accuracy, throughput and failure benchmarks pass |
 
-The first seven gates are test driven; the remaining gates are deliberately
-unmet until implementations and acceptance tests are added to the report.
+The first seven gates are test driven. The narrow hardware round-trip gate
+counts only in a live GPU run; other gates remain unmet until implementations
+and acceptance tests are added to the report.
 The new task-aware gate is a distinct 5-point part of the previously unmet
 concurrent-inference milestone; earlier completed weights remain unchanged.
 The request-lifetime gate is a distinct 5-point part of the previously unmet
 KV-cache and serving milestone; earlier completed weights remain unchanged.
-Thus a healthy checkout currently reports **30% of defined milestones**.
+Thus a healthy checkout reports **30% without a live GPU check**. A recorded
+run on the target GPU passed the two-block round-trip and reported **35%**.
 The report also shows an unscored two-model CPU reference execution check:
 it covers verified file blocks, shared placement and routed tensor arithmetic
 in one run, but does not pass the full model reader or real-model inference
@@ -45,11 +47,11 @@ admission against a simulated device. A fifth check exercises the original
 byte-level BPE text path with two synthetic `gpt2`/`qwen2` vocabularies and
 an ASCII split oracle. Neither the GGUF nor the tokenizer check establishes
 parity against a real model or decodes its quantized weights.
-All five checks are visible without changing the 30% score. A separate
-manual chunked CUDA smoke command is ready for hardware validation, but no
-hardware result has been recorded.
-The adapter in `plasma/cuda_device.py` is only checked against a simulated
-driver. It has not changed the GPU gates or the percentage. On a real GPU,
+All five checks are visible without changing the default 30% score. A separate
+manual chunked CUDA smoke command also passed on the target GPU; see
+[hardware validation](HARDWARE_VALIDATION.md).
+The adapter in `plasma/cuda_device.py` passed a bounded round-trip with the
+real driver. On a real GPU,
 `python -m benchmarks.progress --hardware` runs the bounded round-trip
 before it awards five points. A failed or unrun hardware test awards zero.
 This is a research and implementation rubric, not a percent of production
@@ -59,5 +61,5 @@ For each new gate, add its implementation, relevant acceptance tests and
 test patterns to `benchmarks/progress.py` together. The CI workflow is
 configured to run the report after the full test suite. GitHub currently
 refuses to start jobs because the repository account is locked by a billing
-issue (see `CI_INCIDENT.md`), so the reported 30% is locally verified but
-not yet CI verified.
+issue (see `CI_INCIDENT.md`), so the reported 30% / hardware-conditional 35%
+are verified outside CI but not yet CI verified.

@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -183,11 +184,27 @@ class GGUFIndexTests(unittest.TestCase):
         path = self.write("weights.gguf", fixture(self.matrices()))
         index = read_gguf_index(path)
         block = index.block("a", "gate")
+        before = path.stat()
         with open(path, "r+b") as stream:
             stream.seek(block.offset)
             stream.write(b"ABCD")
+        # Some filesystems keep the same timestamp for two close writes.
+        # Force a distinct timestamp to test metadata-based invalidation.
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
         with self.assertRaisesRegex(RuntimeError, "changed"):
             index.block("a", "up")
+        with ModelPool(block.size, 0) as pool:
+            with self.assertRaisesRegex(ValueError, "integrity"):
+                pool.stage(block).result()
+
+    def test_selected_block_digest_rejects_tamper_with_original_timestamp(self):
+        path = self.write("same-time.gguf", fixture(self.matrices()))
+        block = read_gguf_index(path).block("a", "gate")
+        before = path.stat()
+        with open(path, "r+b") as stream:
+            stream.seek(block.offset)
+            stream.write(b"ABCD")
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
         with ModelPool(block.size, 0) as pool:
             with self.assertRaisesRegex(ValueError, "integrity"):
                 pool.stage(block).result()

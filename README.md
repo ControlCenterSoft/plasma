@@ -34,8 +34,8 @@ event simulation, residency accounting and parallel staging of verified blocks
 from multiple models. Staging uses actual file reads and can call an injected
 device-copy adapter. Request-lifetime pins protect concurrently staged models
 from eviction while their bytes or device handles are in use. A synchronous
-CUDA Driver API adapter is available for hardware validation, but has only
-been tested against a simulated driver so far. A small routed CPU reference
+CUDA Driver API adapter has passed bounded transfer/readback checks on an
+RTX 2080 Ti; it does not provide inference kernels. A small routed CPU reference
 now evaluates selected file-backed experts from two models while their blocks
 remain pinned in the shared pool. It is not a full LLM inference path.
 A bounded, independently written GGUF v3 directory reader can locate and
@@ -45,15 +45,15 @@ path encodes and decodes synthetic `gpt2`/`qwen2` vocabularies. It has not
 matched a real model's tokenizer or decoded a real model.
 An optional tiered request path can release a verified GPU block's host copy,
 so two models can fit across RAM and VRAM even when their combined blocks do
-not fit RAM alone. The tiered path has only used a simulated device in tests;
+not fit RAM alone. A synthetic two-block chunked transfer passed on the GPU;
 GPU handles still require a future inference backend to perform arithmetic.
 New admissions pause until all phases of a tiered batch are pinned, then
 continue alongside its active request when memory is available.
 Tiered requests may also wait for a busy model to release capacity using a
 bounded timeout; permanent errors still fail promptly.
 An optional verified chunk upload can stage a GPU block larger than the RAM
-transfer buffer. The chunked path remains synchronous and has not been run
-on the target GPU. If enough RAM is free, host-only file reads now overlap
+transfer buffer. The chunked path remains synchronous. If enough RAM is free,
+host-only file reads now overlap
 oversized device streams in the same multi-model request.
 When a device reports free VRAM, admission also checks that estimate and
 pending reservations; an optional safety headroom is configurable. This
@@ -77,3 +77,5 @@ Run `python -m benchmarks.progress --hardware` there to repeat that check
 and count its five-point milestone if it succeeds.
 See [CUDA adapter limits](docs/CUDA_DEVICE.md) before treating its output as
 hardware evidence.
+The recorded bounded result and its exact limits are in
+[hardware validation](docs/HARDWARE_VALIDATION.md).

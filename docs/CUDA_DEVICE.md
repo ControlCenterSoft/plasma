@@ -1,4 +1,4 @@
-# CUDA transfer adapter: candidate for hardware validation
+# CUDA transfer adapter: bounded hardware validation
 
 `CudaDeviceAdapter` loads the installed NVIDIA driver library and retains a
 primary context on the selected device. Its `upload(bytes)` method allocates
@@ -19,12 +19,14 @@ active leases pinned. A positive headroom requires telemetry. The default
 headroom is zero; callers must choose a budget appropriate to their host.
 The probe is deliberately conservative and may count an in-flight allocation
 twice. Other processes can change free memory immediately after the probe,
-so allocation errors still need handling. The behavior is tested with a
-simulated changing free-memory report, not on the target GPU.
+so allocation errors still need handling. Changing external pressure and idle
+eviction are tested with a simulated device; the real GPU checks cover only
+small transfers under the available memory at test time.
 The adapter also exposes `allocate(size)` and synchronous
 `write_chunk(handle, offset, bytes)` with ownership and bounds checks for
 the [chunked pool path](CHUNKED_DEVICE.md). These calls have simulated-driver
-coverage only; no hardware claim follows from those tests.
+coverage and a bounded two-block hardware smoke check. They do not prove
+simultaneous DMA or inference.
 
 The manual `python -m benchmarks.cuda_smoke` command uses two locally
 generated 256 KiB blocks. It verifies both transfers, compares downloaded
@@ -34,13 +36,13 @@ Plasma checkout on the target machine. Do not send model assets or secrets
 to the smoke test; it creates its own files.
 `python -m benchmarks.chunked_cuda_smoke` separately tests two 2 MiB blocks
 with one 256 KiB RAM transfer buffer. It too requires a real NVIDIA GPU and
-has not been run on the target machine.
+passed once on the target machine; see [recorded evidence](HARDWARE_VALIDATION.md).
 
 The unit tests inject a simulated driver and prove the call and cleanup
 contract only. They are **not** evidence that the hardware adapter works.
-The 5-point round-trip gate stays open until the smoke test runs on a real
-GPU. `python -m benchmarks.progress --hardware` runs it before counting the
-gate; without that option, the hardware result is unverified. The remaining
+The 5-point round-trip gate passed on the real GPU in the recorded run.
+`python -m benchmarks.progress --hardware` runs it before counting the gate;
+without that option, the report does not count historical evidence. The remaining
 15-point device backend gate requires measured GPU memory limits, async
 overlap and inference parity. CUDA kernels, pinned staging buffers and
 simultaneous LLM inference are separate work.

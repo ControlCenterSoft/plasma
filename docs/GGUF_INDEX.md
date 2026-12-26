@@ -11,7 +11,11 @@ copying large arrays into memory.
 `index.block(model, tensor_name)` hashes only the selected tensor span in
 1 MiB chunks and returns a `ModelBlock`. The shared pool checks that digest
 again after it reads the file. The index also checks file identity, size and
-modification time when hashing; keep model files on trusted immutable storage.
+modification time when hashing. A same-size edit can retain the same timestamp
+on some filesystems, so this metadata check cannot prove the whole file stayed
+unchanged. The selected block's saved SHA-256 digest still detects changed
+bytes at staging. Keep model files on trusted immutable storage and rebuild
+the index after a source change.
 
 `index.tokenizer_inventory()` now reads selected embedded vocabulary metadata
 on demand: tokenizer model and pre-tokenizer name, token strings in ID order,

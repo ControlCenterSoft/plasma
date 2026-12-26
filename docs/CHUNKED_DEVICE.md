@@ -32,15 +32,17 @@ transfers: the current CUDA adapter uses synchronous driver calls and can
 serialize writes.
 The pool's optional [device-memory probe](CUDA_DEVICE.md) also checks free
 VRAM and pending transfers before admitting a stream. The simulated-device
-tests cover this early rejection and idle eviction, but no real GPU result.
+tests cover this early rejection and idle eviction. A bounded two-block stream
+also passed on a real GPU, without external-pressure or eviction measurement.
 
 On an authorized GPU host,
 `python -m benchmarks.chunked_cuda_smoke` creates two independent 2 MiB
 test blocks, uploads them with a 256 KiB RAM budget, reads both back and
-checks cleanup. The command has **not** been run on the target GPU.
+checks cleanup. It passed once on the target GPU; see
+[hardware validation](HARDWARE_VALIDATION.md).
 
 The original `python -m benchmarks.progress --hardware` still runs its
 separate two-model CUDA smoke check. Chunked upload is visible as an
-**unscored** check until a real device result and inference backend are
-available. Actual RSS measurements, async DMA and real LLM decode remain
+**unscored** check until an inference backend and broader device measurements
+are available. Actual RSS measurements, async DMA and real LLM decode remain
 future work.

@@ -1,0 +1,32 @@
+# Bounded GPU validation — 2026-12-26
+
+Commit `60249ad6c3c76b179c7a2162061e4defe9c26484` was downloaded as a
+source archive to the management host and transferred through its configured,
+host-key-checked SSH profile to a temporary directory on the GPU host. The
+checks ran as an unprivileged user. Four source-file SHA-256 values matched a
+fresh local checkout before execution. No model weights were transferred or
+modified. The device was an NVIDIA GeForce RTX 2080 Ti (22,528 MiB reported
+by `nvidia-smi`); another workload occupied most VRAM during these tests.
+
+| Check | Observed result | Scope |
+| --- | --- | --- |
+| `python3 -m benchmarks.progress --hardware` | 35%, two 256 KiB blocks copied to GPU and read back byte-for-byte; both handles freed | Validates only the five-point round-trip gate |
+| `python3 -m benchmarks.chunked_cuda_smoke` | Two 2 MiB blocks uploaded with one 256 KiB logical RAM transfer budget, read back and freed | Bounded synchronous chunk path; still unscored |
+| `python3 -m unittest discover -s tests -q` | Initially 1 intermittent GGUF test failure in 215 tests | Same-size modification sometimes preserved the file timestamp; the test's metadata assertion was nondeterministic |
+| Isolated GGUF test and repeated hardware progress check | Isolated 8 tests passed; second hardware report: 35%, five unscored checks passed | Prompted a deterministic timestamp test and a separate digest test in the next commit |
+
+The first hardware report had one **unscored** GGUF check fail. The repeated
+hardware report passed all five unscored checks. The index's metadata signature
+cannot detect every same-size edit with an unchanged timestamp; selected-block
+SHA-256 verification is the integrity boundary when staging. See
+[GGUF index limits](GGUF_INDEX.md).
+
+These are synthetic byte transfers, not two running LLMs. The smoke commands
+do not test CUDA kernel inference, asynchronous DMA overlap, quantized model
+decoding, throughput, power draw or behavior under external VRAM exhaustion.
+The free-memory probe is a momentary estimate; the recorded successful
+allocation does not prove that future allocations will succeed. Re-run
+`python -m benchmarks.progress --hardware` on the intended device to count
+the five points for a new checkout. Without `--hardware`, the report remains
+at 30% by design. GitHub Actions did not execute any steps for this commit
+because of an account-level billing block.
