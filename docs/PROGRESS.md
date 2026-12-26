@@ -1,0 +1,65 @@
+# Plasma progress criteria
+
+The previous README status was static and said that only architecture existed.
+That text did not track the code or tests. Run `python -m benchmarks.progress`
+to recompute the published milestone percentage from test results in the
+current checkout. The weights below total 100 and describe work needed for
+a usable, measured multi-model inference runtime. A passing test confirms
+only its named narrow gate; it does not prove the product works end to end.
+
+| Gate | Weight | Acceptance evidence |
+| --- | ---: | --- |
+| Small tensor CPU reference | 3 | CPU and attention unit tests pass |
+| Verified file blocks | 3 | Integrity and snapshot tests pass |
+| Deterministic scheduling | 3 | Event and request scheduler tests pass |
+| Bounded residency | 4 | Ledger and admission tests pass |
+| Concurrent model staging | 7 | File-backed multi-model and adapter tests pass |
+| Task-aware multi-model prefetch | 5 | Fair GPU preferences, dynamic task change and active leases pass |
+| Request-lifetime multi-model pinning | 5 | Two models stay resident through staging and use; failures release pins |
+| Full model reader and tokenizer | 15 | Real model assets decode against an independent oracle |
+| Two-model CUDA round-trip on hardware | 5 | Run `python -m benchmarks.progress --hardware` on a real NVIDIA GPU |
+| Measured device backend | 15 | GPU memory limits, async overlap and inference parity pass on hardware |
+| Concurrent model inference | 15 | Two distinct real LLMs decode under a shared budget |
+| KV cache and serving API | 10 | Concurrent requests retain independent contexts and stream safely |
+| Hardware parity and regression | 10 | Repeatable accuracy, throughput and failure benchmarks pass |
+
+The first seven gates are test driven. The narrow hardware round-trip gate
+counts only in a live GPU run; other gates remain unmet until implementations
+and acceptance tests are added to the report.
+The new task-aware gate is a distinct 5-point part of the previously unmet
+concurrent-inference milestone; earlier completed weights remain unchanged.
+The request-lifetime gate is a distinct 5-point part of the previously unmet
+KV-cache and serving milestone; earlier completed weights remain unchanged.
+Thus a healthy checkout reports **30% without a live GPU check**. A recorded
+run on the target GPU passed the two-block round-trip and reported **35%**.
+The report also shows an unscored two-model CPU reference execution check:
+it covers verified file blocks, shared placement and routed tensor arithmetic
+in one run, but does not pass the full model reader or real-model inference
+gate. A second unscored check indexes a bounded GGUF v3 tensor directory,
+inspects two independent synthetic vocabulary inventories and stages selected
+tensors from test files. A third unscored check exercises exclusive RAM/GPU
+placement for multiple models using a simulated device, including grouped
+parallel reads and failure cleanup. A fourth check verifies that two blocks
+larger than the RAM transfer buffer upload concurrently in bounded chunks;
+a failed block rolls back the new group. It also checks overlap with a host
+read when RAM allows, sequential fallback, and conservative VRAM telemetry
+admission against a simulated device. A fifth check exercises the original
+byte-level BPE text path with two synthetic `gpt2`/`qwen2` vocabularies and
+an ASCII split oracle. Neither the GGUF nor the tokenizer check establishes
+parity against a real model or decodes its quantized weights.
+All five checks are visible without changing the default 30% score. A separate
+manual chunked CUDA smoke command also passed on the target GPU; see
+[hardware validation](HARDWARE_VALIDATION.md).
+The adapter in `plasma/cuda_device.py` passed a bounded round-trip with the
+real driver. On a real GPU,
+`python -m benchmarks.progress --hardware` runs the bounded round-trip
+before it awards five points. A failed or unrun hardware test awards zero.
+This is a research and implementation rubric, not a percent of production
+readiness. Production readiness is **no** until the real-model gates pass.
+
+For each new gate, add its implementation, relevant acceptance tests and
+test patterns to `benchmarks/progress.py` together. The CI workflow is
+configured to run the report after the full test suite. GitHub currently
+refuses to start jobs because the repository account is locked by a billing
+issue (see `CI_INCIDENT.md`), so the reported 30% / hardware-conditional 35%
+are verified outside CI but not yet CI verified.

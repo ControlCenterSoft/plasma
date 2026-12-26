@@ -1,0 +1,58 @@
+# Exclusive RAM and GPU placement for several models
+
+The ordinary `use_tasks` path keeps a RAM copy of every block, even when it
+also uploads one to the device. `use_tiered_tasks` offers a separate mode:
+task heat and per-model fairness select device blocks, while the remaining
+blocks stay in RAM. After integrity verification and upload, it releases the
+RAM copy of each device block. A device-only lease exposes a handle and
+`data=None`. The device handle stays pinned for the whole request.
+
+`plan_tiered_tasks` rejects plans when the RAM-only blocks do not fit RAM or
+the device blocks do not fit the GPU budget. Without `chunk_bytes`, each
+device block must fit the RAM transfer buffer. With `chunk_bytes`, oversized
+device blocks use [bounded streaming](CHUNKED_DEVICE.md), and blocks that
+cannot fit RAM are selected for the GPU before task heat is considered.
+Normal upload groups use as many
+parallel reads as fit that RAM buffer; groups proceed in sequence when RAM is
+smaller. On a failed transfer or digest check, the pool releases reservations
+and no corrupted block is exposed. Device-only entries are removed entirely
+if their GPU allocation is evicted; no entry is left without either tier.
+Successfully loaded blocks may remain cached after a different block fails;
+the failed block's reservations are released.
+
+When every selected GPU block exceeds RAM and the planned host blocks leave
+at least one transfer byte per device worker in currently free RAM, the
+host-only reads begin while GPU blocks stream. The host allocations stay
+pinned, so their bytes cannot be evicted for device transfer. If no headroom
+remains, GPU streaming finishes
+first and host reads start afterward. A simulated-device test synchronizes
+the first host read with the first GPU write; another verifies that the
+sequential path is used when RAM is full or held by another lease. A failing
+host digest never reaches the caller, even if a device block finished loading.
+
+The tests cover two models with two 4-byte blocks and only 4 bytes of RAM:
+both handles remain on an 8-byte simulated device and RAM is free for other
+work. A second test synchronizes two file reads to confirm they overlap when
+RAM can hold both transfer buffers. A third tests a three-model hybrid with
+two blocks on the simulated device and one in RAM.
+
+New admissions now wait while a tiered request completes its staging phases
+and pins all required blocks. The admission lock is released before model
+use, so unrelated requests can continue with free RAM or GPU capacity.
+The lock does not cancel earlier in-flight reservations. Set
+`wait_timeout` on `use_tiered_tasks` to wait for active leases to release
+capacity, then retry the verified placement. The default `0.0` retains
+immediate failure. A positive timeout expires with `TimeoutError`; corrupted
+files and device failures are never retried as capacity problems. Waiting
+does not guarantee FIFO fairness or promise that a released device will fit
+the next request.
+
+This is **logical budget accounting with a simulated adapter**, not proof of
+real VRAM usage. The optional real CUDA transfer adapter is synchronous and
+has not yet been run on the target GPU. There is no GPU inference kernel to
+consume device-only weights. FIFO scheduling, cancellation and true
+asynchronous CUDA copies are open work. The CPU
+reference requires RAM bytes and therefore uses the original `use_tasks`
+mode. A 15-point measured device
+backend milestone and the 15-point real two-model inference milestone remain
+unpassed.
