@@ -53,7 +53,8 @@ Tiered requests may also wait for a busy model to release capacity using a
 bounded timeout; permanent errors still fail promptly.
 An optional verified chunk upload can stage a GPU block larger than the RAM
 transfer buffer. The chunked path remains synchronous and has not been run
-on the target GPU.
+on the target GPU. If enough RAM is free, host-only file reads now overlap
+oversized device streams in the same multi-model request.
 
 Run `python -m benchmarks.progress` for the current, test-gated milestone
 percentage and its exact criteria. This is a planning metric, not a claim that

@@ -20,6 +20,16 @@ if their GPU allocation is evicted; no entry is left without either tier.
 Successfully loaded blocks may remain cached after a different block fails;
 the failed block's reservations are released.
 
+When every selected GPU block exceeds RAM and the planned host blocks leave
+at least one transfer byte per device worker in currently free RAM, the
+host-only reads begin while GPU blocks stream. The host allocations stay
+pinned, so their bytes cannot be evicted for device transfer. If no headroom
+remains, GPU streaming finishes
+first and host reads start afterward. A simulated-device test synchronizes
+the first host read with the first GPU write; another verifies that the
+sequential path is used when RAM is full or held by another lease. A failing
+host digest never reaches the caller, even if a device block finished loading.
+
 The tests cover two models with two 4-byte blocks and only 4 bytes of RAM:
 both handles remain on an 8-byte simulated device and RAM is free for other
 work. A second test synchronizes two file reads to confirm they overlap when
@@ -40,8 +50,8 @@ the next request.
 This is **logical budget accounting with a simulated adapter**, not proof of
 real VRAM usage. The optional real CUDA transfer adapter is synchronous and
 has not yet been run on the target GPU. There is no GPU inference kernel to
-consume device-only weights. FIFO scheduling, cancellation and chunked
-transfers running in parallel across oversized blocks are open work. The CPU
+consume device-only weights. FIFO scheduling, cancellation and true
+asynchronous CUDA copies are open work. The CPU
 reference requires RAM bytes and therefore uses the original `use_tasks`
 mode. A 15-point measured device
 backend milestone and the 15-point real two-model inference milestone remain

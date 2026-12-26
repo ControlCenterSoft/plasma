@@ -272,6 +272,21 @@ def _stage_tiered_plan(pool: ModelPool, plan: TieredPlan,
     # pin releases must not wake the request's capacity-wait retry loop.
     with pool.admission():
         try:
+            # Start host-only reads while oversized device streams run if
+            # every GPU block is streamed and enough RAM remains for one
+            # reserved chunk per device worker. Host pins prevent eviction.
+            ram_capacity = pool.ledger.capacity["ram"]
+            stream_workers = min(pool.workers, len(plan.gpu_only), ram_capacity)
+            with pool._lock:
+                # Count existing reservations as busy even if the request's
+                # own plan would fit in an otherwise empty pool. Prefer the
+                # sequential path when current headroom is uncertain.
+                free_ram_now = pool.ledger.available("ram")
+            overlap = bool(plan.ram_only and plan.gpu_only and chunk_bytes is not None
+                           and all(block.size > ram_capacity for block in plan.gpu_only)
+                           and plan.steady_ram_bytes + stream_workers <= free_ram_now)
+            futures = (leases.enter_context(pool.stage_many_pinned(plan.ram_only))
+                       if overlap else None)
             group: list[ModelBlock] = []
             group_bytes = 0
             streamed: list[ModelBlock] = []
@@ -303,7 +318,8 @@ def _stage_tiered_plan(pool: ModelPool, plan: TieredPlan,
                     tuple(streamed), chunk_bytes))
             if group:
                 leases.enter_context(pool.stage_device_only_many(tuple(group)))
-            futures = leases.enter_context(pool.stage_many_pinned(plan.ram_only))
+            if futures is None:
+                futures = leases.enter_context(pool.stage_many_pinned(plan.ram_only))
             failure = None
             for future in futures:
                 try:

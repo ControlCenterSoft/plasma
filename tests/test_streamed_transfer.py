@@ -2,7 +2,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
-from threading import Barrier, Lock
+from threading import Barrier, Event, Lock
 
 from plasma.multimodel import ModelBlock, ModelPool
 from plasma.task_placement import (Demand, Task, plan_tiered_tasks,
@@ -174,6 +174,96 @@ class StreamedTransferTests(unittest.TestCase):
                     self.assertEqual(bytes(device.live[session.blocks[("chat", "weights")].device_handle]),
                                      b"abcdefghijkl")
                 pool.ledger.check()
+
+    def test_host_read_overlaps_oversized_gpu_stream_when_ram_has_headroom(self):
+        big = self.block("chat", b"abcdefghijkl")
+        host = self.block("code", b"xy")
+        device = ChunkDevice()
+        barrier = Barrier(2, timeout=3)
+        peak_ram = 0
+        with ModelPool(8, 12, device, workers=2) as pool:
+            original = pool._loader._read
+
+            def meet_at_host_read(block):
+                if block.path == host.path:
+                    barrier.wait()
+                return original(block)
+
+            def meet_at_device_write():
+                nonlocal peak_ram
+                peak_ram = max(peak_ram, pool.ledger.used("ram"))
+                if len(device.writes) == 1:
+                    barrier.wait()
+
+            pool._loader._read = meet_at_host_read
+            device.on_write = meet_at_device_write
+            with use_tiered_tasks(pool, self.tasks(big, host), chunk_bytes=4) as session:
+                self.assertEqual(session.blocks[("code", "weights")].data, b"xy")
+                self.assertIsNone(session.blocks[("chat", "weights")].data)
+                self.assertLessEqual(peak_ram, 8)
+                self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
+                                 (2, 12))
+            pool.ledger.check()
+
+    def test_host_read_waits_when_no_transfer_headroom_remains(self):
+        big = self.block("chat", b"abcdefghijkl")
+        host = self.block("code", b"wxyz")
+        device = ChunkDevice()
+        device_started = Event()
+        with ModelPool(4, 12, device, workers=2) as pool:
+            original = pool._loader._read
+
+            def read_after_device(block):
+                if block.path == host.path and not device_started.is_set():
+                    raise AssertionError("host read started without RAM headroom")
+                return original(block)
+
+            pool._loader._read = read_after_device
+            device.on_write = device_started.set
+            with use_tiered_tasks(pool, self.tasks(big, host), chunk_bytes=4) as session:
+                self.assertEqual(session.blocks[("code", "weights")].data, b"wxyz")
+                self.assertEqual(len(session.placement.actual_gpu), 1)
+            pool.ledger.check()
+
+    def test_existing_ram_lease_selects_sequential_fallback(self):
+        a = self.block("chat", b"abcdefghijkl")
+        b = self.block("code", b"0123456789AB")
+        host = self.block("tools", b"xy")
+        active = self.block("active", b"12345")
+        device = ChunkDevice()
+        device_started = Event()
+        with ModelPool(8, 24, device, workers=2) as pool:
+            pool.stage(active, prefer_gpu=False).result()
+            original = pool._loader._read
+
+            def read_after_device(block):
+                if block.path == host.path and not device_started.is_set():
+                    raise AssertionError("host read displaced active transfer RAM")
+                return original(block)
+
+            pool._loader._read = read_after_device
+            device.on_write = device_started.set
+            with pool.lease("active", "weights"):
+                with use_tiered_tasks(pool, self.tasks(a, b, host),
+                                      chunk_bytes=4) as session:
+                    self.assertEqual(len(session.placement.actual_gpu), 2)
+                    self.assertEqual(session.blocks[("tools", "weights")].data, b"xy")
+                    self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
+                                     (7, 24))
+            pool.ledger.check()
+
+    def test_bad_overlapped_host_block_never_reaches_request(self):
+        big = self.block("chat", b"abcdefghijkl")
+        bad_host = self.block("code", b"xy", digest="0" * 64)
+        device = ChunkDevice()
+        with ModelPool(8, 12, device, workers=2) as pool:
+            with self.assertRaisesRegex(ValueError, "integrity"):
+                with use_tiered_tasks(pool, self.tasks(big, bad_host), chunk_bytes=4):
+                    self.fail("failed host block reached the caller")
+            self.assertNotIn(("code", "weights"), pool._entries)
+            self.assertTrue(all(entry.pins == 0 for entry in pool._entries.values()))
+            pool.ledger.check()
+        self.assertFalse(device.live)
 
     def test_oversized_block_must_use_gpu_before_hotter_small_block(self):
         big = self.block("big", b"abcdefghijkl")

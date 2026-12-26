@@ -18,10 +18,14 @@ of up to the configured worker count, also capped by the available RAM bytes
 so that each concurrent worker has at least one byte of transfer budget.
 Each complete block must still fit device memory. The group does not retain
 full host copies or provide GPU inference kernels.
+If the plan also has host-only blocks and enough RAM is currently free for concurrent
+transfer chunks, their file reads can overlap the oversized GPU streams.
+Without that headroom, the pool streams to GPU before starting host reads.
 
 `CudaDeviceAdapter` implements the synchronous chunk methods using the
 public [NVIDIA CUDA Driver API memory functions](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__MEM.html).
 Local unit tests use a simulated device and verify concurrent activity,
+overlap with a separate host read when feasible, sequential fallback,
 logical RAM bounds, bytes, digest failure, truncated input, copy failure and
 group rollback. They do not prove physical RAM usage or simultaneous CUDA
 transfers: the current CUDA adapter uses synchronous driver calls and can
