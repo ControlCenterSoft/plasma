@@ -1,0 +1,31 @@
+# Plasma progress criteria
+
+The previous README status was static and said that only architecture existed.
+That text did not track the code or tests. Run `python -m benchmarks.progress`
+to recompute the published milestone percentage from test results in the
+current checkout. The weights below total 100 and describe work needed for
+a usable, measured multi-model inference runtime. A passing test confirms
+only its named narrow gate; it does not prove the product works end to end.
+
+| Gate | Weight | Acceptance evidence |
+| --- | ---: | --- |
+| Small tensor CPU reference | 3 | CPU and attention unit tests pass |
+| Verified file blocks | 3 | Integrity and snapshot tests pass |
+| Deterministic scheduling | 3 | Event and request scheduler tests pass |
+| Bounded residency | 4 | Ledger and admission tests pass |
+| Concurrent model staging | 7 | File-backed multi-model and adapter tests pass |
+| Full model reader and tokenizer | 15 | Real model assets decode against an independent oracle |
+| Measured device backend | 20 | CUDA device transfers and memory limits pass on hardware |
+| Concurrent model inference | 20 | Two distinct real LLMs decode under a shared budget |
+| KV cache and serving API | 15 | Concurrent requests retain independent contexts and stream safely |
+| Hardware parity and regression | 10 | Repeatable accuracy, throughput and failure benchmarks pass |
+
+The first five gates are test driven; the remaining gates are deliberately
+unmet until implementations and acceptance tests are added to the report.
+Thus a healthy checkout currently reports **20% of defined milestones**.
+This is a research and implementation rubric, not a percent of production
+readiness. Production readiness is **no** until the real-model gates pass.
+
+For each new gate, add its implementation, relevant acceptance tests and
+test patterns to `benchmarks/progress.py` together. The CI job runs the
+report after the full test suite, so a failed gate is visible immediately.

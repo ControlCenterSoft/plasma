@@ -6,6 +6,8 @@ Plasma is an independent inference runtime for large language models, with an in
 
 - Correct, reproducible inference before optimization.
 - Resource-aware scheduling across CPU, GPU, system memory and NVMe.
+- Concurrent use of two or more LLMs, with task-dependent placement and
+  background loading of their weights across RAM and GPU memory.
 - Asynchronous expert loading with bounded memory usage.
 - Fair scheduling for concurrent requests.
 - Hardware-aware autotuning using measured latency and throughput.
@@ -27,4 +29,11 @@ Performance claims require a fixed model, workload, hardware profile, baseline, 
 
 ## Status
 
-Architecture and roadmap established. The inference runtime is not yet implemented.
+Research components exist for small CPU tensor operations, file integrity,
+event simulation, residency accounting and parallel staging of verified blocks
+from multiple models. Staging uses actual file reads and can call an injected
+device-copy adapter; no CUDA adapter or full LLM inference path exists yet.
+
+Run `python -m benchmarks.progress` for the current, test-gated milestone
+percentage and its exact criteria. This is a planning metric, not a claim that
+the product is ready to run real models. See [progress and next gates](docs/PROGRESS.md).
