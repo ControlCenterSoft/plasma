@@ -29,6 +29,8 @@ concurrent-inference milestone; earlier completed weights remain unchanged.
 The request-lifetime gate is a distinct 5-point part of the previously unmet
 KV-cache and serving milestone; earlier completed weights remain unchanged.
 Thus a healthy checkout currently reports **30% of defined milestones**.
+The adapter in `plasma/cuda_device.py` is only checked against a simulated
+driver. It has not changed the device backend gate or the percentage.
 This is a research and implementation rubric, not a percent of production
 readiness. Production readiness is **no** until the real-model gates pass.
 

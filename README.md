@@ -33,11 +33,17 @@ Research components exist for small CPU tensor operations, file integrity,
 event simulation, residency accounting and parallel staging of verified blocks
 from multiple models. Staging uses actual file reads and can call an injected
 device-copy adapter. Request-lifetime pins protect concurrently staged models
-from eviction while their bytes or device handles are in use. No CUDA adapter
-or full LLM inference path exists yet.
+from eviction while their bytes or device handles are in use. A synchronous
+CUDA Driver API adapter is available for hardware validation, but has only
+been tested against a simulated driver so far. No full LLM inference path exists.
 
 Run `python -m benchmarks.progress` for the current, test-gated milestone
 percentage and its exact criteria. This is a planning metric, not a claim that
 the product is ready to run real models. [Task-aware prefetch](docs/TASK_PLACEMENT.md)
 chooses GPU preferences across multiple model workloads; see also
 [progress and next gates](docs/PROGRESS.md).
+
+On an authorized NVIDIA GPU host, run `python -m benchmarks.cuda_smoke` to
+verify two independent file-backed transfers and byte-for-byte readback.
+See [CUDA adapter limits](docs/CUDA_DEVICE.md) before treating its output as
+hardware evidence.
