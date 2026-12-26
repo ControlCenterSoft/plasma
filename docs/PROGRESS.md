@@ -33,9 +33,10 @@ Thus a healthy checkout currently reports **30% of defined milestones**.
 The report also shows an unscored two-model CPU reference execution check:
 it covers verified file blocks, shared placement and routed tensor arithmetic
 in one run, but does not pass the full model reader or real-model inference
-gate. A second unscored check indexes a bounded GGUF v3 tensor directory and
-stages selected tensors from two independent test files. It does not decode
-a real quantized model or its tokenizer. A third unscored check exercises
+gate. A second unscored check indexes a bounded GGUF v3 tensor directory,
+inspects two independent synthetic vocabulary inventories and stages selected
+tensors from test files. It does not tokenize text or decode a real quantized
+model. A third unscored check exercises
 exclusive RAM/GPU placement for multiple models using a simulated device,
 including grouped parallel reads and failure cleanup. These checks are
 joined by a fourth unscored check: two blocks larger than the RAM transfer

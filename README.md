@@ -39,8 +39,9 @@ been tested against a simulated driver so far. A small routed CPU reference
 now evaluates selected file-backed experts from two models while their blocks
 remain pinned in the shared pool. It is not a full LLM inference path.
 A bounded, independently written GGUF v3 directory reader can locate and
-integrity-check selected tensors, including opaque quantized spans. It has
-not decoded a real model or its tokenizer.
+integrity-check selected tensors, including opaque quantized spans, and read
+bounded tokenizer metadata for two files. It cannot yet tokenize text or
+decode a real model.
 An optional tiered request path can release a verified GPU block's host copy,
 so two models can fit across RAM and VRAM even when their combined blocks do
 not fit RAM alone. The tiered path has only used a simulated device in tests;

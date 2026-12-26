@@ -1,8 +1,9 @@
 """Independent, bounded GGUF v3 tensor-directory reader.
 
-This indexes file spans for the shared weight pool. It does not interpret
-quantized weights, tokenize text, or execute a model. Only little-endian v3
-files are supported; unrecognized tensor encodings remain opaque spans.
+This indexes file spans for the shared weight pool and can inspect embedded
+tokenizer metadata. It does not interpret quantized weights, tokenize text,
+or execute a model. Only little-endian v3 files are supported; unrecognized
+tensor encodings remain opaque spans.
 """
 
 from dataclasses import dataclass
@@ -18,13 +19,23 @@ MAX_HEADER_BYTES = 128 * 1024 * 1024
 MAX_ENTRIES = 1_000_000
 MAX_ARRAY_ITEMS = 2_000_000
 MAX_STRING_BYTES = 1024 * 1024
+MAX_TOKENIZER_BYTES = 64 * 1024 * 1024
+MAX_TOKENIZER_ITEMS = 512_000
 DEFAULT_ALIGNMENT = 32
 _HEADER = Struct("<4sIQQ")
 _U32 = Struct("<I")
 _U64 = Struct("<Q")
+_I32 = Struct("<i")
+_F32 = Struct("<f")
 _VALUE_BYTES = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4,
                 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
 _EXACT_TENSOR_BYTES = {0: 4, 1: 2}  # F32 and F16 only.
+_TOKENIZER_ARRAYS = {"tokens": 8, "merges": 8, "scores": 6,
+                     "token_type": 5}
+_TOKENIZER_STRINGS = {"model", "pre"}
+_TOKENIZER_IDS = {"bos_token_id", "eos_token_id", "unknown_token_id",
+                  "separator_token_id", "padding_token_id", "unk_token_id",
+                  "sep_token_id", "pad_token_id"}
 
 
 def _align(value: int, alignment: int) -> int:
@@ -55,12 +66,13 @@ class _Reader:
     def u64(self) -> int:
         return _U64.unpack(self.read(8))[0]
 
-    def string(self, limit: int = MAX_STRING_BYTES) -> str:
+    def string(self, limit: int = MAX_STRING_BYTES,
+               *, allow_nul: bool = False) -> str:
         size = self.u64()
         if size > limit:
             raise ValueError("GGUF string exceeds supported bound")
         value = self.read(size).decode("utf-8")
-        if "\x00" in value:
+        if not allow_nul and "\x00" in value:
             raise ValueError("NUL in GGUF name")
         return value
 
@@ -98,12 +110,33 @@ class TensorSpan:
 
 
 @dataclass(frozen=True)
+class _MetadataSpan:
+    kind: int
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
+class TokenizerInventory:
+    """Validated metadata only; no encode/decode behavior is implied."""
+
+    model: str
+    pre: str | None
+    tokens: tuple[str, ...]
+    merges: tuple[str, ...]
+    scores: tuple[float, ...] | None
+    token_types: tuple[int, ...] | None
+    special_ids: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True)
 class GGUFIndex:
     path: str
     architecture: str
     alignment: int
     tensors: tuple[TensorSpan, ...]
     _signature: tuple[int, int, int, int]
+    _tokenizer_spans: tuple[tuple[str, _MetadataSpan], ...]
 
     def block(self, model: str, tensor_name: str) -> ModelBlock:
         """Hash a selected span; the pool rechecks bytes on actual staging.
@@ -131,6 +164,67 @@ class GGUFIndex:
         return ModelBlock(model, tensor.name, self.path, tensor.offset,
                           tensor.size, digest.hexdigest())
 
+    def tokenizer_inventory(self) -> TokenizerInventory:
+        """Read bounded embedded vocabulary metadata from the indexed file.
+
+        Tokens are returned in ID order. Their strings and merge rules do not
+        by themselves define text preprocessing, encoding, or decoding.
+        """
+        spans = dict(self._tokenizer_spans)
+        if "model" not in spans or "tokens" not in spans:
+            raise ValueError("GGUF tokenizer model or vocabulary is missing")
+        if sum(span.end - span.start for span in spans.values()) > MAX_TOKENIZER_BYTES:
+            raise ValueError("GGUF tokenizer metadata exceeds supported bound")
+        values: dict[str, object] = {}
+        with open(self.path, "rb") as stream:
+            if _signature(stream) != self._signature:
+                raise RuntimeError("GGUF file changed after indexing")
+            for name, span in spans.items():
+                reader = _Reader(stream, self._signature[2])
+                reader.limit = span.end
+                stream.seek(span.start)
+                if name in _TOKENIZER_STRINGS:
+                    if span.kind != 8:
+                        raise ValueError("invalid GGUF tokenizer string type")
+                    values[name] = reader.string()
+                elif name in _TOKENIZER_IDS:
+                    if span.kind != 4:
+                        raise ValueError("invalid GGUF tokenizer ID type")
+                    values[name] = reader.u32()
+                elif name in _TOKENIZER_ARRAYS:
+                    if span.kind != 9:
+                        raise ValueError("invalid GGUF tokenizer array type")
+                    item_kind, count = reader.u32(), reader.u64()
+                    if item_kind != _TOKENIZER_ARRAYS[name] or count > MAX_TOKENIZER_ITEMS:
+                        raise ValueError("invalid GGUF tokenizer array items")
+                    if item_kind == 8:
+                        values[name] = tuple(reader.string(allow_nul=True)
+                                             for _ in range(count))
+                    elif item_kind == 5:
+                        values[name] = tuple(_I32.unpack(reader.read(4))[0]
+                                             for _ in range(count))
+                    else:
+                        values[name] = tuple(_F32.unpack(reader.read(4))[0]
+                                             for _ in range(count))
+                if stream.tell() != span.end:
+                    raise ValueError("GGUF tokenizer metadata length mismatch")
+            if _signature(stream) != self._signature:
+                raise RuntimeError("GGUF file changed during tokenizer read")
+        model = values["model"]
+        tokens = values["tokens"]
+        if not isinstance(model, str) or not model or not isinstance(tokens, tuple) or not tokens:
+            raise ValueError("empty GGUF tokenizer")
+        for name in ("scores", "token_type"):
+            if name in values and len(values[name]) != len(tokens):
+                raise ValueError("GGUF tokenizer array length mismatch")
+        special_ids = tuple(sorted((name, values[name]) for name in _TOKENIZER_IDS
+                                   if name in values))
+        if any(value >= len(tokens) for _, value in special_ids):
+            raise ValueError("GGUF tokenizer special ID outside vocabulary")
+        return TokenizerInventory(model, values.get("pre"), tokens,
+                                  values.get("merges", ()), values.get("scores"),
+                                  values.get("token_type"), special_ids)
+
 
 def _signature(stream) -> tuple[int, int, int, int]:
     value = fstat(stream.fileno())
@@ -152,6 +246,7 @@ def read_gguf_index(path: str | Path) -> GGUFIndex:
         architecture = ""
         alignment = DEFAULT_ALIGNMENT
         seen_keys: set[str] = set()
+        tokenizer_spans: list[tuple[str, _MetadataSpan]] = []
         for _ in range(metadata_count):
             key = reader.string(65535)
             kind = reader.u32()
@@ -167,7 +262,14 @@ def read_gguf_index(path: str | Path) -> GGUFIndex:
                     raise ValueError("invalid alignment metadata")
                 alignment = reader.u32()
             else:
+                start = stream.tell()
                 reader.skip_value(kind)
+                if key.startswith("tokenizer.ggml."):
+                    name = key[len("tokenizer.ggml."):]
+                    if (name in _TOKENIZER_ARRAYS or name in _TOKENIZER_STRINGS or
+                            name in _TOKENIZER_IDS):
+                        tokenizer_spans.append((name, _MetadataSpan(
+                            kind, start, stream.tell())))
         if not architecture or any(not ("a" <= char <= "z" or "0" <= char <= "9")
                                    for char in architecture):
             raise ValueError("missing or invalid GGUF architecture")
@@ -215,4 +317,4 @@ def read_gguf_index(path: str | Path) -> GGUFIndex:
         if _signature(stream) != signature:
             raise RuntimeError("GGUF file changed during indexing")
         return GGUFIndex(str(path), architecture, alignment,
-                         tuple(spans), signature)
+                         tuple(spans), signature, tuple(tokenizer_spans))

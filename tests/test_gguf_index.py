@@ -14,11 +14,19 @@ def string(value):
     return pack("<Q", len(raw)) + raw
 
 
-def fixture(tensors, alignment=32, version=3, extra_metadata=b""):
+def metadata_item(key, kind, payload):
+    return string(key) + pack("<I", kind) + payload
+
+
+def string_array(items):
+    return pack("<IQ", 8, len(items)) + b"".join(string(item) for item in items)
+
+
+def fixture(tensors, alignment=32, version=3, metadata_items=()):
     metadata = (string("general.architecture") + pack("<I", 8) + string("test")
                 + string("general.alignment") + pack("<II", 4, alignment)
                 + string("test.notes") + pack("<IIQ", 9, 8, 2)
-                + string("first") + string("second") + extra_metadata)
+                + string("first") + string("second") + b"".join(metadata_items))
     directory = bytearray()
     data = bytearray()
     for name, shape, code, payload in tensors:
@@ -28,7 +36,7 @@ def fixture(tensors, alignment=32, version=3, extra_metadata=b""):
         directory += pack("<IQ", code, offset)
         data += payload
         data += bytes(-len(data) % alignment)
-    header = pack("<4sIQQ", b"GGUF", version, len(tensors), 3 + bool(extra_metadata))
+    header = pack("<4sIQQ", b"GGUF", version, len(tensors), 3 + len(metadata_items))
     content = header + metadata + directory
     content += bytes(-len(content) % alignment)
     return content + data
@@ -74,6 +82,72 @@ class GGUFIndexTests(unittest.TestCase):
                              ("chat", "code"))
             self.assertNotEqual(result.outputs[0][1], result.outputs[1][1])
             self.assertEqual(pool.ledger.used("ram"), 96)
+
+    def test_two_distinct_embedded_tokenizer_inventories(self):
+        def metadata(tokens, eos):
+            return (metadata_item("tokenizer.ggml.model", 8, string("gpt2")),
+                    metadata_item("tokenizer.ggml.pre", 8, string("default")),
+                    metadata_item("tokenizer.ggml.tokens", 9, string_array(tokens)),
+                    metadata_item("tokenizer.ggml.merges", 9,
+                                  string_array(("h e", "he l"))),
+                    metadata_item("tokenizer.ggml.scores", 9,
+                                  pack("<IQ" + "f" * len(tokens), 6, len(tokens),
+                                       *([1.0] * len(tokens)))),
+                    metadata_item("tokenizer.ggml.token_type", 9,
+                                  pack("<IQ" + "i" * len(tokens), 5, len(tokens),
+                                       *([1] * (len(tokens) - 1) + [3]))),
+                    metadata_item("tokenizer.ggml.eos_token_id", 4,
+                                  pack("<I", eos)))
+
+        files = [("chat", ("a", "\x00", "<eos>")),
+                 ("code", ("b", "мир", "<eos>"))]
+        vocabularies = []
+        for name, tokens in files:
+            path = self.write(f"{name}.gguf", fixture(
+                self.matrices(), metadata_items=metadata(tokens, 2)))
+            inventory = read_gguf_index(path).tokenizer_inventory()
+            self.assertEqual(inventory.model, "gpt2")
+            self.assertEqual(inventory.pre, "default")
+            self.assertEqual(inventory.tokens, tokens)
+            self.assertEqual(inventory.merges, ("h e", "he l"))
+            self.assertEqual(inventory.scores, (1.0, 1.0, 1.0))
+            self.assertEqual(inventory.token_types, (1, 1, 3))
+            self.assertEqual(inventory.special_ids, (("eos_token_id", 2),))
+            vocabularies.append(inventory.tokens)
+        self.assertNotEqual(*vocabularies)
+
+    def test_invalid_tokenizer_metadata_is_rejected(self):
+        model = metadata_item("tokenizer.ggml.model", 8, string("gpt2"))
+        tokens = metadata_item("tokenizer.ggml.tokens", 9,
+                               string_array(("a", "b")))
+        cases = (("missing", (tokens,), "missing"),
+                 ("types", (model, tokens, metadata_item(
+                     "tokenizer.ggml.token_type", 9, pack("<IQi", 5, 1, 1))),
+                  "length mismatch"),
+                 ("range", (model, tokens, metadata_item(
+                     "tokenizer.ggml.eos_token_id", 4, pack("<I", 2))),
+                  "outside vocabulary"),
+                 ("wrong_kind", (model, metadata_item(
+                     "tokenizer.ggml.tokens", 9, pack("<IQii", 5, 2, 1, 2))),
+                  "array items"))
+        for name, items, reason in cases:
+            path = self.write(f"bad-{name}.gguf", fixture(
+                self.matrices(), metadata_items=items))
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, reason):
+                read_gguf_index(path).tokenizer_inventory()
+
+    def test_tokenizer_metadata_change_after_index_is_rejected(self):
+        path = self.write("changed-tokenizer.gguf", fixture(
+            self.matrices(), metadata_items=(
+                metadata_item("tokenizer.ggml.model", 8, string("gpt2")),
+                metadata_item("tokenizer.ggml.tokens", 9,
+                              string_array(("a", "b"))))))
+        index = read_gguf_index(path)
+        with open(path, "r+b") as stream:
+            stream.seek(0, 2)
+            stream.write(b"X")
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            index.tokenizer_inventory()
 
     def test_unknown_quantization_is_opaque_and_can_be_staged(self):
         path = self.write("quant.gguf", fixture([

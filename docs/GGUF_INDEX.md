@@ -13,16 +13,25 @@ copying large arrays into memory.
 again after it reads the file. The index also checks file identity, size and
 modification time when hashing; keep model files on trusted immutable storage.
 
+`index.tokenizer_inventory()` now reads selected embedded vocabulary metadata
+on demand: tokenizer model and pre-tokenizer name, token strings in ID order,
+merges, optional scores and token types, and recognized special token IDs.
+It checks array types and lengths, special ID bounds, the indexed file's
+identity, a 512,000-item limit per array and a 64 MiB combined value limit.
+The directory pass stores only offsets for these fields, not the vocabulary.
+This is an inventory for a future tokenizer, **not** a text encoder or decoder.
+
 F32 and F16 tensor payload sizes are exact. Other tensor encodings, including
 IQ4_XS, are indexed as opaque spans up to the next aligned tensor or file end.
 An opaque span may include alignment padding. Plasma can stage these bytes,
-but it cannot interpret their quantization, execute model kernels, read a
-tokenizer, or generate tokens from them yet. Big-endian v3 and older versions
+but it cannot interpret their quantization, execute model kernels, tokenize
+text, or generate tokens from them yet. Big-endian v3 and older versions
 are explicitly rejected.
 
 `tests/test_gguf_index.py` constructs independent small v3 files, checks
-directory bounds and mutation detection, and connects two indexed FP32
-files to the shared pool and the small CPU reference. These tests are not a
+directory bounds and mutation detection, inspects separate vocabulary
+inventories in two files, and connects two indexed FP32 files to the shared
+pool and the small CPU reference. These tests are not a
 substitute for acceptance against a real model file and an independent
 expected output. The GGUF directory check is visible as an unscored line in
 `python -m benchmarks.progress`; the 15-point full reader and tokenizer
