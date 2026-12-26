@@ -3,6 +3,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from itertools import product
 from pathlib import Path
 from time import monotonic
 
@@ -63,6 +64,66 @@ class TieredTaskTests(unittest.TestCase):
                 self.assertEqual(pool.ledger.used("ram"), 4)
             pool.ledger.check()
         self.assertFalse(device.live)
+
+    def test_fragmented_gpu_capacity_falls_back_to_feasible_subset(self):
+        blocks = []
+        for model, size in (("large", 7), ("small_a", 5), ("small_b", 5)):
+            data = model.encode("utf-8")[:size].ljust(size, b"_")
+            path = self.directory / f"{model}.bin"
+            path.write_bytes(data)
+            blocks.append(ModelBlock(model, "weights", str(path), 0, size,
+                                     hashlib.sha256(data).hexdigest()))
+        tasks = self.tasks(*blocks)
+        plan = plan_tiered_tasks(tasks, 7, 10)
+        self.assertEqual(tuple(block.model for block in plan.gpu_only),
+                         ("small_a", "small_b"))
+        self.assertEqual(tuple(block.model for block in plan.ram_only),
+                         ("large",))
+        self.assertEqual((plan.steady_ram_bytes, plan.gpu_bytes), (7, 10))
+        device = Device()
+        with ModelPool(7, 10, device) as pool:
+            with use_tiered_tasks(pool, tasks) as session:
+                self.assertEqual(session.placement.actual_gpu,
+                                 (("small_a", "weights"),
+                                  ("small_b", "weights")))
+                self.assertEqual(session.placement.ram_only,
+                                 (("large", "weights"),))
+                self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
+                                 (7, 10))
+                pool.ledger.check()
+        self.assertFalse(device.live)
+
+    def test_no_feasible_subset_is_rejected_without_leaks(self):
+        blocks = [self.block(model) for model in ("a", "b", "c")]
+        with self.assertRaisesRegex(BufferError, "cannot fit host blocks"):
+            plan_tiered_tasks(self.tasks(*blocks), 4, 7)
+
+    def test_small_capacity_grid_agrees_with_independent_subset_oracle(self):
+        # Compare feasibility with exhaustive placements, not with the
+        # planner's choice order. Chunking makes every positive RAM budget a
+        # valid temporary transfer buffer, including GPU-only large blocks.
+        for sizes in product(range(1, 5), repeat=3):
+            blocks = tuple(ModelBlock(f"m{i}", "weights", "unused", 0, size,
+                                      "0" * 64) for i, size in enumerate(sizes))
+            tasks = self.tasks(*blocks)
+            for ram in range(1, 7):
+                for gpu in range(0, 10):
+                    feasible = any(
+                        sum(size for i, size in enumerate(sizes)
+                            if not mask & (1 << i)) <= ram and
+                        sum(size for i, size in enumerate(sizes)
+                            if mask & (1 << i)) <= gpu
+                        for mask in range(1 << len(sizes)))
+                    with self.subTest(sizes=sizes, ram=ram, gpu=gpu):
+                        if feasible:
+                            plan = plan_tiered_tasks(tasks, ram, gpu, chunk_bytes=1)
+                            self.assertLessEqual(plan.steady_ram_bytes, ram)
+                            self.assertLessEqual(plan.gpu_bytes, gpu)
+                            self.assertEqual(plan.steady_ram_bytes + plan.gpu_bytes,
+                                             sum(sizes))
+                        else:
+                            with self.assertRaises(BufferError):
+                                plan_tiered_tasks(tasks, ram, gpu, chunk_bytes=1)
 
     def test_hybrid_three_model_batch_and_gpu_only_eviction(self):
         a, b, c, d = (self.block(name) for name in ("a", "b", "c", "d"))

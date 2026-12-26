@@ -12,6 +12,15 @@ the device blocks do not fit the GPU budget. Without `chunk_bytes`, each
 device block must fit the RAM transfer buffer. With `chunk_bytes`, oversized
 device blocks use [bounded streaming](CHUNKED_DEVICE.md), and blocks that
 cannot fit RAM are selected for the GPU before task heat is considered.
+When RAM pressure requires moving additional blocks, the planner first tries
+the inexpensive largest-first choice. If it gets stuck, it searches reachable
+GPU byte totals for a feasible subset. For example, blocks of 7, 5 and 5
+bytes fit RAM=7 and GPU=10 only by moving both 5-byte blocks; largest-first
+alone incorrectly rejects them. The fallback considers at most 65,536
+distinct totals and 2,000,000 state visits; if it reaches either bound
+before finding a placement it
+reports a search-limit error, which is not proof the batch cannot fit.
+Planning happens before staging, so this fallback holds no device memory.
 Normal upload groups use as many
 parallel reads as fit that RAM buffer; groups proceed in sequence when RAM is
 smaller. On a failed transfer or digest check, the pool releases reservations
@@ -34,7 +43,8 @@ The tests cover two models with two 4-byte blocks and only 4 bytes of RAM:
 both handles remain on an 8-byte simulated device and RAM is free for other
 work. A second test synchronizes two file reads to confirm they overlap when
 RAM can hold both transfer buffers. A third tests a three-model hybrid with
-two blocks on the simulated device and one in RAM.
+two blocks on the simulated device and one in RAM. An independent exhaustive
+subset oracle covers 3-block layouts across small RAM and GPU budgets.
 
 New admissions now wait while a tiered request completes its staging phases
 and pins all required blocks. The admission lock is released before model
@@ -47,9 +57,11 @@ files and device failures are never retried as capacity problems. Waiting
 does not guarantee FIFO fairness or promise that a released device will fit
 the next request.
 
-This is **logical budget accounting with a simulated adapter**, not proof of
-real VRAM usage. The optional real CUDA transfer adapter is synchronous and
-has not yet been run on the target GPU. There is no GPU inference kernel to
+These planner tests use **logical budget accounting with a simulated adapter**.
+Separate bounded transfer and readback tests have run on the target GPU; see
+[hardware validation](HARDWARE_VALIDATION.md). They do not prove large-model
+residency or actual GPU inference. The CUDA adapter is synchronous, and no
+GPU inference kernel exists to
 consume device-only weights. FIFO scheduling, cancellation and true
 asynchronous CUDA copies are open work. The CPU
 reference requires RAM bytes and therefore uses the original `use_tasks`

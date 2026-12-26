@@ -134,6 +134,60 @@ class TieredPlan:
     models: tuple[str, ...]
 
 
+def _host_relief(blocks: tuple[ModelBlock, ...], needed: int,
+                 free_gpu: int) -> set[Key]:
+    """Find GPU blocks that release enough RAM without overbooking VRAM.
+
+    The usual largest-first choice is cheap, but can reject a feasible batch
+    (7, 5, 5 bytes with seven RAM and ten GPU bytes). On that failure, search
+    exact reachable byte totals. Bound the fallback so an adversarial batch
+    cannot consume unbounded planner memory; exhaustion is reported separately
+    from a proven lack of capacity.
+    """
+    if needed <= 0:
+        return set()
+    if needed > free_gpu:
+        raise BufferError("tiered placement cannot fit host blocks")
+    candidates = sorted(blocks, key=lambda item: (-item.size, item.model, item.name))
+    chosen: set[Key] = set()
+    used = 0
+    for block in candidates:
+        if used >= needed:
+            return chosen
+        if block.size <= free_gpu - used:
+            chosen.add((block.model, block.name))
+            used += block.size
+    if used >= needed:
+        return chosen
+
+    # Each reachable total records the previous total and the last block.
+    # Snapshotting keys for each block prevents choosing it more than once.
+    states: dict[int, tuple[int, int] | None] = {0: None}
+    visits = 0
+    for index, block in enumerate(candidates):
+        visits += len(states)
+        if visits > 2_000_000:
+            raise BufferError("tiered placement search limit exceeded")
+        for total in tuple(states):
+            target = total + block.size
+            if target > free_gpu or target in states:
+                continue
+            states[target] = (total, index)
+            if target >= needed:
+                result: set[Key] = set()
+                while target:
+                    step = states[target]
+                    assert step is not None
+                    previous, picked = step
+                    selected = candidates[picked]
+                    result.add((selected.model, selected.name))
+                    target = previous
+                return result
+            if len(states) > 65_536:
+                raise BufferError("tiered placement search limit exceeded")
+    raise BufferError("tiered placement cannot fit host blocks")
+
+
 def plan_tiered_tasks(tasks: list[Task], ram_bytes: int,
                       gpu_bytes: int, chunk_bytes: int | None = None) -> TieredPlan:
     """Place each selected block exclusively in RAM or GPU memory.
@@ -160,16 +214,16 @@ def plan_tiered_tasks(tasks: list[Task], ram_bytes: int,
     host_bytes = sum(block.size for block in blocks
                      if (block.model, block.name) not in gpu_keys)
     # First make the host footprint fit. A block larger than RAM must live on
-    # the device even if its demand estimate is low. Then spend any remaining
-    # device capacity on the task-aware preferences from the base planner.
-    for block in sorted(blocks, key=lambda item: (-item.size, item.model, item.name)):
-        key = (block.model, block.name)
-        if host_bytes <= ram_bytes:
-            break
-        if key not in gpu_keys and block.size <= gpu_bytes - used_gpu:
-            gpu_keys.add(key)
-            used_gpu += block.size
-            host_bytes -= block.size
+    # the device even if its demand estimate is low. A bounded exact fallback
+    # avoids rejecting feasible combinations after largest-first gets stuck.
+    optional = tuple(block for block in blocks
+                     if (block.model, block.name) not in gpu_keys)
+    relief = _host_relief(optional, host_bytes - ram_bytes, gpu_bytes - used_gpu)
+    gpu_keys.update(relief)
+    moved = sum(block.size for block in optional
+                if (block.model, block.name) in relief)
+    used_gpu += moved
+    host_bytes -= moved
     if host_bytes > ram_bytes:
         raise BufferError("tiered placement cannot fit host blocks")
     for block in blocks:
