@@ -45,9 +45,11 @@ a failed block rolls back the new group. It also checks overlap with a host
 read when RAM allows, sequential fallback, and conservative VRAM telemetry
 admission against a simulated device. A fifth check exercises the original
 byte-level BPE text path with two synthetic `gpt2`/`qwen2` vocabularies and
-an ASCII split oracle. Neither the GGUF nor the tokenizer check establishes
-parity against a real model or decodes its quantized weights.
-All five checks are visible without changing the default 30% score. A separate
+an ASCII split oracle. A sixth check evaluates bounded F32, F16 and Q4_0
+GGUF matrices, including two independent synthetic files with numerical
+results and malformed-format cases. None of these checks establishes parity
+against a real model or decodes a complete language model.
+All six checks are visible without changing the default 30% score. A separate
 manual chunked CUDA smoke command also passed on the target GPU; see
 [hardware validation](HARDWARE_VALIDATION.md).
 The adapter in `plasma/cuda_device.py` passed a bounded round-trip with the

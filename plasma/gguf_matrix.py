@@ -1,0 +1,97 @@
+"""Bounded, original CPU matrix-vector reference for selected GGUF tensors.
+
+This is a numerical format check, not a full language-model decoder. The
+caller owns a ModelPool lease for the complete evaluation. Quantized weights
+are decoded directly from the verified host bytes without expanding a second
+matrix in RAM.
+"""
+
+from dataclasses import dataclass
+from math import isfinite
+from struct import unpack_from
+
+from .gguf_index import GGUFIndex
+from .multimodel import ModelBlock, Resident
+
+
+MAX_MATRIX_ELEMENTS = 4096
+
+
+@dataclass(frozen=True)
+class GGUFMatrix:
+    block: ModelBlock
+    rows: int
+    cols: int
+    type_code: int
+
+    def __post_init__(self):
+        if (type(self.rows) is not int or type(self.cols) is not int
+                or self.rows <= 0 or self.cols <= 0
+                or self.rows * self.cols > MAX_MATRIX_ELEMENTS):
+            raise ValueError("invalid bounded GGUF matrix shape")
+        geometry = {0: (1, 4), 1: (1, 2), 2: (32, 18)}.get(self.type_code)
+        if geometry is None:
+            raise ValueError("unsupported GGUF matrix type")
+        elements, width = geometry
+        if self.cols % elements or self.block.size != self.rows * self.cols // elements * width:
+            raise ValueError("invalid GGUF matrix block layout")
+
+    def matvec(self, resident: Resident, vector: tuple[float, ...]) -> tuple[float, ...]:
+        """Evaluate one F32, F16 or Q4_0 matrix against a finite vector."""
+        if (len(vector) != self.cols or
+                any(not isfinite(value) for value in vector)):
+            raise ValueError("invalid matrix input")
+        data = resident.data
+        if data is None:
+            raise RuntimeError("CPU reference requires a leased host copy")
+        if len(data) != self.block.size:
+            raise ValueError("GGUF matrix payload length mismatch")
+        output = []
+        if self.type_code in (0, 1):
+            width, format_code = (4, "f") if self.type_code == 0 else (2, "e")
+            for row in range(self.rows):
+                result = 0.0
+                for col, value in enumerate(vector):
+                    weight = unpack_from("<" + format_code, data,
+                                         (row * self.cols + col) * width)[0]
+                    if not isfinite(weight):
+                        raise ValueError("nonfinite GGUF weight")
+                    result += weight * value
+                if not isfinite(result):
+                    raise ValueError("nonfinite GGUF output")
+                output.append(result)
+        elif self.type_code == 2:
+            blocks_per_row = self.cols // 32
+            for row in range(self.rows):
+                result = 0.0
+                for block in range(blocks_per_row):
+                    position = (row * blocks_per_row + block) * 18
+                    scale = unpack_from("<e", data, position)[0]
+                    if not isfinite(scale):
+                        raise ValueError("nonfinite GGUF quantization scale")
+                    start = block * 32
+                    for lane in range(16):
+                        packed = data[position + 2 + lane]
+                        result += scale * ((packed & 15) - 8) * vector[start + lane]
+                        result += scale * ((packed >> 4) - 8) * vector[start + lane + 16]
+                if not isfinite(result):
+                    raise ValueError("nonfinite GGUF output")
+                output.append(result)
+        else:
+            raise ValueError("unsupported GGUF matrix type")
+        return tuple(output)
+
+
+def matrix_from_index(index: GGUFIndex, model: str, tensor_name: str) -> GGUFMatrix:
+    """Select a small 2D tensor; index.block hashes its exact file payload."""
+    tensor = next((item for item in index.tensors if item.name == tensor_name), None)
+    if tensor is None or tensor.type_code not in (0, 1, 2):
+        raise ValueError("unsupported GGUF matrix tensor")
+    if len(tensor.dimensions) != 2 or not tensor.exact_payload_size:
+        raise ValueError("GGUF matrix requires exact 2D payload")
+    cols, rows = tensor.dimensions
+    if rows * cols > MAX_MATRIX_ELEMENTS:
+        raise ValueError("GGUF CPU reference matrix exceeds bound")
+    if tensor.type_code == 2 and cols % 32:
+        raise ValueError("Q4_0 row is not block aligned")
+    return GGUFMatrix(index.block(model, tensor_name), rows, cols, tensor.type_code)

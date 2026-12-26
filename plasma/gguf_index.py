@@ -29,7 +29,7 @@ _I32 = Struct("<i")
 _F32 = Struct("<f")
 _VALUE_BYTES = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4,
                 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
-_EXACT_TENSOR_BYTES = {0: 4, 1: 2}  # F32 and F16 only.
+_EXACT_TENSOR_BLOCKS = {0: (1, 4), 1: (1, 2), 2: (32, 18)}
 _TOKENIZER_ARRAYS = {"tokens": 8, "merges": 8, "added_tokens": 8, "scores": 6,
                      "token_type": 5}
 _TOKENIZER_STRINGS = {"model", "pre"}
@@ -318,13 +318,18 @@ def read_gguf_index(path: str | Path) -> GGUFIndex:
             extent = end - start
             if extent <= 0:
                 raise ValueError("GGUF tensor outside file")
-            width = _EXACT_TENSOR_BYTES.get(type_code)
-            payload = width
-            if payload is not None:
+            geometry = _EXACT_TENSOR_BLOCKS.get(type_code)
+            payload = None
+            if geometry is not None:
+                elements = 1
                 for size in shape:
-                    payload *= size
-                    if payload > extent:
-                        raise ValueError("truncated or overlapping GGUF tensor")
+                    elements *= size
+                block_elements, block_bytes = geometry
+                if elements % block_elements:
+                    raise ValueError("GGUF tensor is not block aligned")
+                payload = elements // block_elements * block_bytes
+                if payload > extent:
+                    raise ValueError("truncated or overlapping GGUF tensor")
             spans.append(TensorSpan(name, shape, type_code, start,
                                     payload if payload is not None else extent,
                                     payload is not None))
