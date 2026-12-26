@@ -2,8 +2,12 @@
 
 ## Scope
 
-The current codebase is a deterministic expert-residency simulator, not an
-LLM inference runtime. It does not execute tensor kernels or load model files.
+The codebase combines a deterministic expert-residency simulator, a bounded
+file-backed multi-model weight pool, small CPU tensor references, and a
+synchronous CUDA transfer adapter. The reference batch loads selected FP32
+expert matrices and computes independent outputs from two models. It is not
+a full LLM runtime: no real model reader/tokenizer, GPU inference kernels,
+KV-cache serving or measured dual-model decode exists yet.
 
 ## Contracts
 
@@ -15,18 +19,22 @@ LLM inference runtime. It does not execute tensor kernels or load model files.
 
 ## Model limitations
 
-The first implementation serializes transfers and compute for each demand
-miss. It tracks separate channel clocks but does not yet overlap useful
-prefetch with compute. It assumes equal expert sizes, zero cache-lookup cost,
-and no contention from concurrent requests.
+The original simulator serialized transfers and compute for each demand miss.
+Newer modules include an event simulation with independent channel events,
+size-aware RAM/VRAM admission and concurrent file staging. These prototypes
+have separate contracts. Do not equate simulator timings or logical residency
+with measured transfers or inference on a physical GPU.
 
 ## Next milestones
 
-1. Event queue with independent transfer and compute completion events.
-2. Size-aware VRAM/RAM budgets and pinned transfer buffers.
-3. Online predictions derived only from past events.
-4. Fair multi-request scheduling and latency percentiles.
-5. Validation against measured traces from independently built executors.
+1. Read a real model format and tokenizer; compare model outputs with an
+   independent correctness oracle.
+2. Verify CUDA transfers and memory limits on the actual GPU, then add
+   measured asynchronous transfer and inference kernels.
+3. Decode two distinct LLMs under a shared RAM/VRAM budget and measure
+   latency, throughput and accuracy against fixed baselines.
+4. Account for independent KV caches and safely serve concurrent requests.
+5. Validate adaptive scheduling against recorded hardware measurements.
 
 ## Verification
 

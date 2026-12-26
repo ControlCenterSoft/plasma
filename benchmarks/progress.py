@@ -25,6 +25,19 @@ GATES = (
     ("hardware_parity_and_regression", 10, ()),
 )
 
+# Narrow integration checks are visible even when the published LLM-level
+# acceptance gate they contribute to remains open. They carry no points.
+UNSCORED_CHECKS = (
+    ("two_model_cpu_reference_execution", "test_reference_batch.py"),
+)
+
+
+def _tests_pass(root: Path, pattern: str) -> bool:
+    result = subprocess.run(
+        [sys.executable, "-m", "unittest", "discover", "-s", "tests",
+         "-p", pattern, "-q"], cwd=root, capture_output=True, text=True)
+    return result.returncode == 0 and "Ran 0 tests" not in result.stderr
+
 
 def report(hardware: bool = False):
     root = Path(__file__).resolve().parents[1]
@@ -42,16 +55,16 @@ def report(hardware: bool = False):
                   if name == "cuda_two_model_roundtrip" else bool(tests))
         if tests:
             for test in tests:
-                result = subprocess.run(
-                    [sys.executable, "-m", "unittest", "discover", "-s", "tests",
-                     "-p", test, "-q"], cwd=root, capture_output=True, text=True)
-                passed &= result.returncode == 0 and "Ran 0 tests" not in result.stderr
+                passed &= _tests_pass(root, test)
         gates.append({"gate": name, "weight": weight, "passed": passed})
     if sum(g["weight"] for g in gates) != 100:
         raise AssertionError("milestone weights must sum to 100")
     return {"scope": "published milestones, including research prototypes",
             "milestone_percent": sum(g["weight"] for g in gates if g["passed"]),
             "production_ready": False, "hardware_evidence": hardware_result,
+            "unscored_checks": [
+                {"check": name, "passed": _tests_pass(root, pattern)}
+                for name, pattern in UNSCORED_CHECKS],
             "gates": gates}
 
 

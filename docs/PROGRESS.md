@@ -30,6 +30,10 @@ concurrent-inference milestone; earlier completed weights remain unchanged.
 The request-lifetime gate is a distinct 5-point part of the previously unmet
 KV-cache and serving milestone; earlier completed weights remain unchanged.
 Thus a healthy checkout currently reports **30% of defined milestones**.
+The report also shows an unscored two-model CPU reference execution check:
+it covers verified file blocks, shared placement and routed tensor arithmetic
+in one run, but does not pass the full model reader or real-model inference
+gate. Its success is visible without changing the 30% score.
 The adapter in `plasma/cuda_device.py` is only checked against a simulated
 driver. It has not changed the GPU gates or the percentage. On a real GPU,
 `python -m benchmarks.progress --hardware` runs the bounded round-trip

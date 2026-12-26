@@ -51,9 +51,10 @@ test workflow finish with conclusion `success`.
 
 ## Independent local verification
 
-A partial local working tree containing seven test modules passed
-`python -m unittest discover -s tests -q`: 42 tests. This is NOT a
-complete repository test run; newer modules were not in that working tree.
+The draft branch was checked out locally on 26 December 2026. After the
+two-model CPU reference integration, `python -m unittest discover -s tests -q`
+passed 171 tests in the complete checkout. This remains local evidence; the
+GitHub-hosted CI run has not started successfully.
 
 ## Security
 

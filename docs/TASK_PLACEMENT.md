@@ -51,7 +51,12 @@ with use_tasks(pool, tasks, timeout=30.0) as session:
 the reads run, then exposes verified bytes. It releases pins on normal exit,
 timeout, and read failure. GPU placement remains best effort if another
 request has a device lease. It does not execute CUDA kernels or any model's
-forward pass.
+forward pass. On a read or integrity failure, it waits for the other futures
+in the batch before dropping pins, so an immediately following request does
+not race a still-pending allocation. A timeout can still leave an unfinished
+I/O operation; that operation remains accounted for by the pool until it
+completes. The separate `reference_batch` module adds a small CPU forward
+pass over these pinned blocks.
 
 Next acceptance work: a genuine model reader and tokenizer; measured CUDA
 uploads, KV-cache accounting, and decode parity of two distinct real LLMs

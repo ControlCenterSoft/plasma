@@ -6,6 +6,7 @@ active leases in the shared model pool can prevent a requested GPU promotion.
 """
 
 from collections import defaultdict
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from concurrent.futures import Future
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -137,8 +138,20 @@ class Preparation:
         if timeout is not None and (not isfinite(timeout) or timeout < 0):
             raise ValueError("invalid timeout")
         deadline = None if timeout is None else monotonic() + timeout
+        failure = None
         for future in self.futures:
-            future.result(timeout=None if deadline is None else max(0, deadline - monotonic()))
+            try:
+                future.result(timeout=None if deadline is None else max(0, deadline - monotonic()))
+            except FutureTimeoutError:
+                raise
+            except BaseException as error:
+                # Another block in this batch may still be loading. Drain
+                # its future before releasing the batch's admission pins so
+                # a following request does not race pending allocations.
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            raise failure
         preferred = set(self.plan.preferred_gpu)
         with ExitStack() as leases:
             for block in self.plan.ordered_blocks:

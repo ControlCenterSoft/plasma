@@ -10,6 +10,8 @@ class ProgressEvidenceTests(unittest.TestCase):
             result = report()
         self.assertEqual(result["milestone_percent"], 30)
         self.assertIsNone(result["hardware_evidence"])
+        self.assertEqual(result["unscored_checks"], [
+            {"check": "two_model_cpu_reference_execution", "passed": True}])
         self.assertFalse(next(g for g in result["gates"]
                               if g["gate"] == "cuda_two_model_roundtrip")["passed"])
 
