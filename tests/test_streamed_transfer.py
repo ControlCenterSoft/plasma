@@ -2,6 +2,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Barrier, Lock
 
 from plasma.multimodel import ModelBlock, ModelPool
 from plasma.task_placement import (Demand, Task, plan_tiered_tasks,
@@ -81,9 +82,98 @@ class StreamedTransferTests(unittest.TestCase):
                                     for resident in session.blocks.values()))
             with use_tiered_tasks(pool, self.tasks(a, b), chunk_bytes=4) as reused:
                 self.assertEqual(len(reused.placement.actual_gpu), 2)
-                self.assertEqual(len(device.writes), 6)
+                # Both workers reserve 2 bytes from the shared 4-byte cap.
+                # Reuse performs no additional device writes.
+                self.assertEqual(len(device.writes), 12)
             pool.ledger.check()
         self.assertFalse(device.live)
+
+    def test_two_large_blocks_transfer_concurrently_under_shared_ram_cap(self):
+        a = self.block("chat", b"abcdefghijkl")
+        b = self.block("code", b"0123456789AB")
+        device = ChunkDevice()
+        barrier = Barrier(2, timeout=3)
+        measure_lock = Lock()
+        first_writes = 0
+        peak_ram = 0
+        with ModelPool(4, 24, device, workers=2) as pool:
+            def meet_on_first_chunk():
+                nonlocal first_writes, peak_ram
+                with measure_lock:
+                    peak_ram = max(peak_ram, pool.ledger.used("ram"))
+                    first_writes += 1
+                    first = first_writes <= 2
+                if first:
+                    barrier.wait()
+
+            device.on_write = meet_on_first_chunk
+            with use_tiered_tasks(pool, self.tasks(a, b), chunk_bytes=4) as session:
+                self.assertEqual(peak_ram, 4)
+                self.assertEqual(pool.ledger.used("ram"), 0)
+                self.assertEqual(len(session.placement.actual_gpu), 2)
+                self.assertEqual(bytes(device.live[session.blocks[("chat", "weights")].device_handle]),
+                                 b"abcdefghijkl")
+                self.assertEqual(bytes(device.live[session.blocks[("code", "weights")].device_handle]),
+                                 b"0123456789AB")
+            pool.ledger.check()
+
+    def test_group_integrity_or_copy_failure_rolls_back_both_blocks(self):
+        good = self.block("good", b"abcdefghijkl")
+        corrupt = self.block("corrupt", b"0123456789AB", digest="0" * 64)
+        for error, bad in ((ValueError, corrupt), (OSError,
+                            self.block("second", b"0123456789AB"))):
+            device = ChunkDevice()
+            if error is OSError:
+                device.fail_on_write = 2
+            with ModelPool(4, 24, device, workers=2) as pool:
+                with self.assertRaises(error):
+                    with use_tiered_tasks(pool, self.tasks(good, bad), chunk_bytes=4):
+                        self.fail("partially verified group was exposed")
+                self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
+                                 (0, 0))
+                self.assertFalse(pool._entries)
+                self.assertFalse(device.live)
+                pool.ledger.check()
+
+    def test_busy_host_lease_rejects_group_without_losing_cached_copy(self):
+        host = self.block("host", b"abc")
+        a = self.block("chat", b"abcdefghijkl")
+        b = self.block("code", b"0123456789AB")
+        device = ChunkDevice()
+        with ModelPool(4, 24, device, workers=2) as pool:
+            pool.stage(host, prefer_gpu=False).result()
+            with pool.lease("host", "weights") as resident:
+                self.assertEqual(resident.data, b"abc")
+                with self.assertRaisesRegex(BufferError, "RAM chunk budget"):
+                    with use_tiered_tasks(pool, self.tasks(a, b), chunk_bytes=4):
+                        self.fail("transfer exceeded the active host lease")
+                self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
+                                 (3, 0))
+                self.assertEqual(set(pool._entries), {("host", "weights")})
+                self.assertFalse(device.live)
+                pool.ledger.check()
+
+    def test_group_adapts_to_ram_held_by_another_lease(self):
+        host = self.block("host", b"x")
+        a = self.block("chat", b"abcdefghijkl")
+        b = self.block("code", b"0123456789AB")
+        device = ChunkDevice()
+        peak_ram = 0
+        with ModelPool(4, 24, device, workers=2) as pool:
+            pool.stage(host, prefer_gpu=False).result()
+            with pool.lease("host", "weights"):
+                def measure():
+                    nonlocal peak_ram
+                    peak_ram = max(peak_ram, pool.ledger.used("ram"))
+
+                device.on_write = measure
+                with use_tiered_tasks(pool, self.tasks(a, b), chunk_bytes=4) as session:
+                    self.assertEqual(len(session.placement.actual_gpu), 2)
+                    self.assertLessEqual(peak_ram, 4)
+                    self.assertEqual(pool.ledger.used("ram"), 1)
+                    self.assertEqual(bytes(device.live[session.blocks[("chat", "weights")].device_handle]),
+                                     b"abcdefghijkl")
+                pool.ledger.check()
 
     def test_oversized_block_must_use_gpu_before_hotter_small_block(self):
         big = self.block("big", b"abcdefghijkl")

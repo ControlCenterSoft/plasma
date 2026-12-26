@@ -64,6 +64,7 @@ class ModelPool:
         self._device = device
         self._loader = StorageLoader(workers, ram_bytes if ram_bytes > 0 else 1)
         self._workers = ThreadPoolExecutor(max_workers=workers)
+        self.workers = workers
         self._entries: OrderedDict[tuple[str, str], _Entry] = OrderedDict()
         # Serialize new admissions while a tiered request performs several
         # staging phases. Workers only need _lock, so I/O can finish while
@@ -354,13 +355,56 @@ class ModelPool:
 
     @contextmanager
     def stage_streamed_device_only(self, block: ModelBlock, chunk_bytes: int):
-        """Verify a file range while copying bounded chunks to the device.
+        """Pin one streamed block using the shared bounded group protocol."""
+        with self.stage_streamed_device_only_many((block,), chunk_bytes) as residents:
+            yield residents[self._key(block)]
 
-        The adapter must implement allocate(size) and write_chunk(handle,
-        offset, bytes), each synchronous. A GPU handle is exposed only after
-        the complete digest matches. A full RAM copy is never retained.
+    def _stream_to_device(self, block: ModelBlock, chunk_bytes: int) -> object:
+        """Return a verified handle; a failed transfer frees its own handle."""
+        assert self._device is not None
+        handle = None
+        try:
+            handle = self._device.allocate(block.size)
+            if handle is None:
+                raise RuntimeError("device allocation returned no handle")
+            digest = sha256()
+            with open(block.path, "rb") as stream:
+                stream.seek(block.offset)
+                remaining = block.size
+                position = 0
+                while remaining:
+                    take = min(remaining, chunk_bytes)
+                    chunk = stream.read(take)
+                    if len(chunk) != take:
+                        raise EOFError("short read during streamed upload")
+                    digest.update(chunk)
+                    self._device.write_chunk(handle, position, chunk)
+                    position += take
+                    remaining -= take
+            if not hmac.compare_digest(digest.hexdigest(), block.sha256_hex):
+                raise ValueError("model block integrity mismatch")
+            return handle
+        except BaseException:
+            if handle is not None:
+                self._device.free(handle)
+            raise
+
+    @contextmanager
+    def stage_streamed_device_only_many(self, blocks: tuple[ModelBlock, ...],
+                                        chunk_bytes: int):
+        """Read and verify several oversized blocks concurrently under one RAM cap.
+
+        Each worker owns a reserved chunk buffer. No handle is exposed until
+        every block verifies. The adapter's chunk writes must be synchronous
+        and safe to call from different workers (it may serialize internally).
         """
-        self._validate(block)
+        if not blocks or len(blocks) > self.workers:
+            raise ValueError("invalid streamed group size")
+        keys = tuple(self._key(block) for block in blocks)
+        if len(set(keys)) != len(keys):
+            raise ValueError("duplicate streamed block")
+        for block in blocks:
+            self._validate(block)
         if (type(chunk_bytes) is not int or chunk_bytes <= 0 or
                 chunk_bytes > self.ledger.capacity["ram"]):
             raise ValueError("invalid streaming RAM chunk limit")
@@ -368,84 +412,106 @@ class ModelPool:
                 not callable(getattr(self._device, "allocate", None)) or
                 not callable(getattr(self._device, "write_chunk", None))):
             raise RuntimeError("device adapter lacks synchronous chunk upload")
-        key = self._key(block)
-        temporary_key = self._ledger_key(block, "ram") + ":stream"
-        gpu_key = self._ledger_key(block, "gpu")
+        pinned: list[tuple[str, str]] = []
+        new: list[tuple[ModelBlock, tuple[str, str], int]] = []
+        transfers = []
+        handles: dict[tuple[str, str], object] = {}
         with self.admission():
-            with self._lock:
-                if self._closed:
-                    raise RuntimeError("pool is closed")
-                entry = self._entries.get(key)
-                if entry is not None:
-                    if entry.block != block:
-                        raise ValueError("block identity changed")
-                    if (not entry.future.done() or entry.data is not None or
-                            entry.handle is None):
-                        raise BufferError("block is not device-only and ready")
-                    entry.pins += 1
-                else:
-                    if not self._make_room("gpu", block.size):
-                        raise BufferError("GPU budget exhausted for streamed block")
-                    assert self.ledger.reserve(gpu_key, "gpu", block.size)
-                    future: Future[tuple[str, str]] = Future()
-                    entry = _Entry(block, future, True, pins=1)
-                    self._entries[key] = entry
-            if not entry.future.done():
-                handle = None
-                try:
-                    handle = self._device.allocate(block.size)
-                    if handle is None:
-                        raise RuntimeError("device allocation returned no handle")
-                    digest = sha256()
-                    with open(block.path, "rb") as stream:
-                        stream.seek(block.offset)
-                        remaining = block.size
-                        position = 0
-                        while remaining:
-                            take = min(remaining, chunk_bytes)
-                            with self._lock:
-                                if not self._make_room("ram", take):
-                                    raise BufferError("RAM chunk budget exhausted")
-                                assert self.ledger.reserve(temporary_key, "ram", take)
-                            chunk = None
-                            try:
-                                chunk = stream.read(take)
-                                if len(chunk) != take:
-                                    raise EOFError("short read during streamed upload")
-                                digest.update(chunk)
-                                self._device.write_chunk(handle, position, chunk)
-                            finally:
-                                chunk = None
-                                with self._lock:
-                                    self.ledger.cancel(temporary_key)
-                            position += take
-                            remaining -= take
-                    if not hmac.compare_digest(digest.hexdigest(), block.sha256_hex):
-                        raise ValueError("model block integrity mismatch")
-                    with self._lock:
-                        entry.handle = handle
-                        self.ledger.complete(gpu_key)
-                        self.ledger.check()
-                    entry.future.set_result(key)
-                except BaseException as error:
-                    if handle is not None:
-                        self._device.free(handle)
-                    with self._lock:
-                        allocation = next((a for a in self.ledger.snapshot()
-                                           if a.key == gpu_key), None)
-                        if allocation is not None:
-                            (self.ledger.cancel if allocation.state == "reserved"
-                             else self.ledger.evict)(gpu_key)
-                        self._entries.pop(key, None)
-                        self.ledger.check()
-                    entry.future.set_exception(error)
-                    raise
+            try:
+                with self._lock:
+                    if self._closed:
+                        raise RuntimeError("pool is closed")
+                    # Check all identities before mutating reservations.
+                    for block, key in zip(blocks, keys):
+                        entry = self._entries.get(key)
+                        if entry is not None and entry.block != block:
+                            raise ValueError("block identity changed")
+                        if entry is not None and (not entry.future.done() or
+                                entry.data is not None or entry.handle is None):
+                            raise BufferError("block is not device-only and ready")
+                    for key in keys:
+                        entry = self._entries.get(key)
+                        if entry is not None:
+                            entry.pins += 1
+                            pinned.append(key)
+                    missing = [(block, key) for block, key in zip(blocks, keys)
+                               if key not in self._entries]
+                    for block, key in missing:
+                        if not self._make_room("gpu", block.size):
+                            raise BufferError("GPU budget exhausted for streamed block")
+                        gpu_key = self._ledger_key(block, "gpu")
+                        assert self.ledger.reserve(gpu_key, "gpu", block.size)
+                        future: Future[tuple[str, str]] = Future()
+                        self._entries[key] = _Entry(block, future, True, pins=1)
+                        pinned.append(key)
+                        new.append((block, key, 0))
+                    # Reuse consumes no transfer RAM. Divide the free RAM
+                    # after protecting active leases and evicting idle copies.
+                    if new and not self._make_room("ram", len(new)):
+                        raise BufferError("RAM chunk budget exhausted")
+                    per_worker = (min(chunk_bytes, self.ledger.available("ram") //
+                                      len(new)) if new else 0)
+                    new = [(block, key, per_worker) for block, key, _ in new]
+                    for block, _, size in new:
+                        if not self._make_room("ram", size):
+                            raise BufferError("RAM chunk budget exhausted")
+                        assert self.ledger.reserve(
+                            self._ledger_key(block, "ram") + ":stream", "ram", size)
+                    self.ledger.check()
+                for block, key, size in new:
+                    transfers.append((key, self._workers.submit(
+                        self._stream_to_device, block, size)))
+                failure = None
+                for key, future in transfers:
+                    try:
+                        handles[key] = future.result()
+                    except BaseException as error:
+                        if failure is None:
+                            failure = error
+                if failure is not None:
+                    raise failure
+                with self._lock:
+                    for block, key, _ in new:
+                        entry = self._entries[key]
+                        entry.handle = handles[key]
+                        self.ledger.complete(self._ledger_key(block, "gpu"))
+                        self.ledger.cancel(self._ledger_key(block, "ram") + ":stream")
+                        entry.future.set_result(key)
+                    self.ledger.check()
+            except BaseException:
+                # Submission can fail after earlier workers started. Drain
+                # them before releasing their reservations or device handles.
+                for key, future in transfers:
+                    if key not in handles:
+                        try:
+                            handles[key] = future.result()
+                        except BaseException:
+                            pass
+                for handle in handles.values():
+                    self._device.free(handle)
+                with self._lock:
+                    for block, key, _ in new:
+                        for tier_key in (self._ledger_key(block, "ram") + ":stream",
+                                         self._ledger_key(block, "gpu")):
+                            allocation = next((a for a in self.ledger.snapshot()
+                                               if a.key == tier_key), None)
+                            if allocation is not None:
+                                (self.ledger.cancel if allocation.state == "reserved"
+                                 else self.ledger.evict)(tier_key)
+                        entry = self._entries.pop(key)
+                        entry.future.cancel()
+                    for key in pinned:
+                        if key not in {item[1] for item in new}:
+                            self._entries[key].pins -= 1
+                    self.ledger.check()
+                raise
         try:
-            with self.lease(*key) as resident:
-                yield resident
+            with ExitStack() as leases:
+                yield {key: leases.enter_context(self.lease(*key)) for key in keys}
         finally:
             with self._lock:
-                entry.pins -= 1
+                for key in pinned:
+                    self._entries[key].pins -= 1
             self._signal_capacity_change()
 
     @contextmanager

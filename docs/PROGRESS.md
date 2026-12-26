@@ -39,7 +39,8 @@ a real quantized model or its tokenizer. A third unscored check exercises
 exclusive RAM/GPU placement for multiple models using a simulated device,
 including grouped parallel reads and failure cleanup. These checks are
 joined by a fourth unscored check: two blocks larger than the RAM transfer
-buffer are verified and uploaded in bounded chunks using a simulated device.
+buffer are verified and uploaded concurrently in bounded chunks using a
+simulated device; a failed block rolls back the new group.
 All four checks are visible without changing the 30% score. A separate
 manual chunked CUDA smoke command is ready for hardware validation, but no
 hardware result has been recorded.

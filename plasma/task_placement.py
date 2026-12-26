@@ -139,8 +139,9 @@ def plan_tiered_tasks(tasks: list[Task], ram_bytes: int,
     """Place each selected block exclusively in RAM or GPU memory.
 
     Device blocks use RAM briefly for upload and integrity verification.
-    The peak temporary allocation is one complete block. GPU choices use
-    the same per-model fairness and task heat ranking as plan_tasks.
+    The peak temporary allocation is bounded by the transfer RAM budget.
+    GPU choices use the same per-model fairness and task heat ranking as
+    plan_tasks.
     """
     if not tasks or ram_bytes < 0 or gpu_bytes < 0:
         raise ValueError("empty task batch or negative memory budget")
@@ -273,20 +274,33 @@ def _stage_tiered_plan(pool: ModelPool, plan: TieredPlan,
         try:
             group: list[ModelBlock] = []
             group_bytes = 0
+            streamed: list[ModelBlock] = []
             for block in plan.gpu_only:
                 if block.size > pool.ledger.capacity["ram"]:
                     if group:
                         leases.enter_context(pool.stage_device_only_many(tuple(group)))
                         group, group_bytes = [], 0
                     assert chunk_bytes is not None
-                    leases.enter_context(pool.stage_streamed_device_only(
-                        block, chunk_bytes))
+                    streamed.append(block)
+                    if len(streamed) >= min(pool.workers, pool.ledger.capacity["ram"]):
+                        leases.enter_context(pool.stage_streamed_device_only_many(
+                            tuple(streamed), chunk_bytes))
+                        streamed = []
                     continue
+                if streamed:
+                    assert chunk_bytes is not None
+                    leases.enter_context(pool.stage_streamed_device_only_many(
+                        tuple(streamed), chunk_bytes))
+                    streamed = []
                 if group and group_bytes + block.size > pool.ledger.capacity["ram"]:
                     leases.enter_context(pool.stage_device_only_many(tuple(group)))
                     group, group_bytes = [], 0
                 group.append(block)
                 group_bytes += block.size
+            if streamed:
+                assert chunk_bytes is not None
+                leases.enter_context(pool.stage_streamed_device_only_many(
+                    tuple(streamed), chunk_bytes))
             if group:
                 leases.enter_context(pool.stage_device_only_many(tuple(group)))
             futures = leases.enter_context(pool.stage_many_pinned(plan.ram_only))
