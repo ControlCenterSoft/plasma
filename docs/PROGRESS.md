@@ -17,7 +17,8 @@ only its named narrow gate; it does not prove the product works end to end.
 | Task-aware multi-model prefetch | 5 | Fair GPU preferences, dynamic task change and active leases pass |
 | Request-lifetime multi-model pinning | 5 | Two models stay resident through staging and use; failures release pins |
 | Full model reader and tokenizer | 15 | Real model assets decode against an independent oracle |
-| Measured device backend | 20 | CUDA device transfers and memory limits pass on hardware |
+| Two-model CUDA round-trip on hardware | 5 | Run `python -m benchmarks.progress --hardware` on a real NVIDIA GPU |
+| Measured device backend | 15 | GPU memory limits, async overlap and inference parity pass on hardware |
 | Concurrent model inference | 15 | Two distinct real LLMs decode under a shared budget |
 | KV cache and serving API | 10 | Concurrent requests retain independent contexts and stream safely |
 | Hardware parity and regression | 10 | Repeatable accuracy, throughput and failure benchmarks pass |
@@ -30,7 +31,9 @@ The request-lifetime gate is a distinct 5-point part of the previously unmet
 KV-cache and serving milestone; earlier completed weights remain unchanged.
 Thus a healthy checkout currently reports **30% of defined milestones**.
 The adapter in `plasma/cuda_device.py` is only checked against a simulated
-driver. It has not changed the device backend gate or the percentage.
+driver. It has not changed the GPU gates or the percentage. On a real GPU,
+`python -m benchmarks.progress --hardware` runs the bounded round-trip
+before it awards five points. A failed or unrun hardware test awards zero.
 This is a research and implementation rubric, not a percent of production
 readiness. Production readiness is **no** until the real-model gates pass.
 

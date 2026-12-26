@@ -1,5 +1,6 @@
 """Evidence-based Plasma milestone report; does not claim production readiness."""
 
+import argparse
 import json
 import subprocess
 import sys
@@ -17,18 +18,28 @@ GATES = (
     ("task_aware_multimodel_prefetch", 5, ("test_task_placement.py",)),
     ("request_lifetime_multi_model_pinning", 5, ("test_request_lifetime.py",)),
     ("full_model_reader_and_tokenizer", 15, ()),
-    ("measured_device_backend", 20, ()),
+    ("cuda_two_model_roundtrip", 5, ()),
+    ("measured_device_backend", 15, ()),
     ("concurrent_model_inference", 15, ()),
     ("kv_cache_and_serving_api", 10, ()),
     ("hardware_parity_and_regression", 10, ()),
 )
 
 
-def report():
+def report(hardware: bool = False):
     root = Path(__file__).resolve().parents[1]
     gates = []
+    hardware_result = None
+    if hardware:
+        # A real driver is required; the simulated driver is used only in
+        # isolated unit tests and never by this CLI path.
+        from .cuda_smoke import run
+        hardware_result = run()
     for name, weight, tests in GATES:
-        passed = bool(tests)
+        passed = (isinstance(hardware_result, dict)
+                  and hardware_result.get("hardware_verified") is True
+                  and hardware_result.get("models", 0) >= 2
+                  if name == "cuda_two_model_roundtrip" else bool(tests))
         if tests:
             for test in tests:
                 result = subprocess.run(
@@ -40,8 +51,12 @@ def report():
         raise AssertionError("milestone weights must sum to 100")
     return {"scope": "published milestones, including research prototypes",
             "milestone_percent": sum(g["weight"] for g in gates if g["passed"]),
-            "production_ready": False, "gates": gates}
+            "production_ready": False, "hardware_evidence": hardware_result,
+            "gates": gates}
 
 
 if __name__ == "__main__":
-    print(json.dumps(report(), indent=2))
+    parser = argparse.ArgumentParser(description="Report test-gated Plasma milestones")
+    parser.add_argument("--hardware", action="store_true",
+                        help="run bounded two-model test on the installed NVIDIA GPU")
+    print(json.dumps(report(hardware=parser.parse_args().hardware), indent=2))

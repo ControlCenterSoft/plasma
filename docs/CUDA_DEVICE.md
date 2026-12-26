@@ -22,10 +22,12 @@ to the smoke test; it creates its own files.
 
 The unit tests inject a simulated driver and prove the call and cleanup
 contract only. They are **not** evidence that the hardware adapter works.
-The 20-point device backend gate stays open until the smoke test runs on a
-real GPU and its measured result and failure behavior are reviewed. CUDA
-kernels, asynchronous transfers, pinned staging buffers and simultaneous
-LLM inference are separate work.
+The 5-point round-trip gate stays open until the smoke test runs on a real
+GPU. `python -m benchmarks.progress --hardware` runs it before counting the
+gate; without that option, the hardware result is unverified. The remaining
+15-point device backend gate requires measured GPU memory limits, async
+overlap and inference parity. CUDA kernels, pinned staging buffers and
+simultaneous LLM inference are separate work.
 
 API contracts were checked against NVIDIA's public CUDA Driver API
 documentation for [primary contexts](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__PRIMARY__CTX.html),

@@ -45,5 +45,7 @@ chooses GPU preferences across multiple model workloads; see also
 
 On an authorized NVIDIA GPU host, run `python -m benchmarks.cuda_smoke` to
 verify two independent file-backed transfers and byte-for-byte readback.
+Run `python -m benchmarks.progress --hardware` there to repeat that check
+and count its five-point milestone if it succeeds.
 See [CUDA adapter limits](docs/CUDA_DEVICE.md) before treating its output as
 hardware evidence.
