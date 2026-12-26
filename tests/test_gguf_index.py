@@ -136,6 +136,25 @@ class GGUFIndexTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, reason):
                 read_gguf_index(path).tokenizer_inventory()
 
+    def test_optional_token_flags_and_added_tokens_are_visible(self):
+        path = self.write("flags.gguf", fixture(self.matrices(), metadata_items=(
+            metadata_item("tokenizer.ggml.model", 8, string("gpt2")),
+            metadata_item("tokenizer.ggml.tokens", 9, string_array(("a", "b"))),
+            metadata_item("tokenizer.ggml.added_tokens", 9,
+                          string_array(("<extra>",))),
+            metadata_item("tokenizer.ggml.add_bos_token", 7, b"\x00"),
+            metadata_item("tokenizer.ggml.add_eos_token", 7, b"\x01"))))
+        value = read_gguf_index(path).tokenizer_inventory()
+        self.assertEqual(value.added_tokens, ("<extra>",))
+        self.assertFalse(value.add_bos)
+        self.assertTrue(value.add_eos)
+        bad = self.write("bad-flag.gguf", fixture(self.matrices(), metadata_items=(
+            metadata_item("tokenizer.ggml.model", 8, string("gpt2")),
+            metadata_item("tokenizer.ggml.tokens", 9, string_array(("a",))),
+            metadata_item("tokenizer.ggml.add_eos_token", 7, b"\x02"))))
+        with self.assertRaisesRegex(ValueError, "flag value"):
+            read_gguf_index(bad).tokenizer_inventory()
+
     def test_tokenizer_metadata_change_after_index_is_rejected(self):
         path = self.write("changed-tokenizer.gguf", fixture(
             self.matrices(), metadata_items=(

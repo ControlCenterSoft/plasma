@@ -40,8 +40,9 @@ now evaluates selected file-backed experts from two models while their blocks
 remain pinned in the shared pool. It is not a full LLM inference path.
 A bounded, independently written GGUF v3 directory reader can locate and
 integrity-check selected tensors, including opaque quantized spans, and read
-bounded tokenizer metadata for two files. It cannot yet tokenize text or
-decode a real model.
+bounded tokenizer metadata for two files. A separate original byte-level BPE
+path encodes and decodes synthetic `gpt2`/`qwen2` vocabularies. It has not
+matched a real model's tokenizer or decoded a real model.
 An optional tiered request path can release a verified GPU block's host copy,
 so two models can fit across RAM and VRAM even when their combined blocks do
 not fit RAM alone. The tiered path has only used a simulated device in tests;
@@ -62,6 +63,7 @@ chooses GPU preferences across multiple model workloads; see also
 The [two-model CPU reference](docs/REFERENCE_BATCH.md) describes the
 end-to-end file, placement and arithmetic check and its limits.
 See [GGUF index limits](docs/GGUF_INDEX.md) for the file-format subset.
+See [tokenizer limits](docs/TOKENIZER.md) for the tested text path.
 See [exclusive tier placement](docs/TIERED_TASKS.md) for memory limits.
 See [chunked transfer limits](docs/CHUNKED_DEVICE.md) for the upload path.
 

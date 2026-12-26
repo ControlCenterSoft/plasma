@@ -30,9 +30,10 @@ _F32 = Struct("<f")
 _VALUE_BYTES = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4,
                 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
 _EXACT_TENSOR_BYTES = {0: 4, 1: 2}  # F32 and F16 only.
-_TOKENIZER_ARRAYS = {"tokens": 8, "merges": 8, "scores": 6,
+_TOKENIZER_ARRAYS = {"tokens": 8, "merges": 8, "added_tokens": 8, "scores": 6,
                      "token_type": 5}
 _TOKENIZER_STRINGS = {"model", "pre"}
+_TOKENIZER_FLAGS = {"add_bos_token", "add_eos_token"}
 _TOKENIZER_IDS = {"bos_token_id", "eos_token_id", "unknown_token_id",
                   "separator_token_id", "padding_token_id", "unk_token_id",
                   "sep_token_id", "pad_token_id"}
@@ -127,6 +128,9 @@ class TokenizerInventory:
     scores: tuple[float, ...] | None
     token_types: tuple[int, ...] | None
     special_ids: tuple[tuple[str, int], ...]
+    added_tokens: tuple[str, ...] = ()
+    add_bos: bool = False
+    add_eos: bool = False
 
 
 @dataclass(frozen=True)
@@ -191,6 +195,13 @@ class GGUFIndex:
                     if span.kind != 4:
                         raise ValueError("invalid GGUF tokenizer ID type")
                     values[name] = reader.u32()
+                elif name in _TOKENIZER_FLAGS:
+                    if span.kind != 7:
+                        raise ValueError("invalid GGUF tokenizer flag type")
+                    flag = reader.read(1)[0]
+                    if flag not in (0, 1):
+                        raise ValueError("invalid GGUF tokenizer flag value")
+                    values[name] = bool(flag)
                 elif name in _TOKENIZER_ARRAYS:
                     if span.kind != 9:
                         raise ValueError("invalid GGUF tokenizer array type")
@@ -223,7 +234,10 @@ class GGUFIndex:
             raise ValueError("GGUF tokenizer special ID outside vocabulary")
         return TokenizerInventory(model, values.get("pre"), tokens,
                                   values.get("merges", ()), values.get("scores"),
-                                  values.get("token_type"), special_ids)
+                                  values.get("token_type"), special_ids,
+                                  values.get("added_tokens", ()),
+                                  values.get("add_bos_token", False),
+                                  values.get("add_eos_token", False))
 
 
 def _signature(stream) -> tuple[int, int, int, int]:
@@ -267,7 +281,7 @@ def read_gguf_index(path: str | Path) -> GGUFIndex:
                 if key.startswith("tokenizer.ggml."):
                     name = key[len("tokenizer.ggml."):]
                     if (name in _TOKENIZER_ARRAYS or name in _TOKENIZER_STRINGS or
-                            name in _TOKENIZER_IDS):
+                            name in _TOKENIZER_IDS or name in _TOKENIZER_FLAGS):
                         tokenizer_spans.append((name, _MetadataSpan(
                             kind, start, stream.tell())))
         if not architecture or any(not ("a" <= char <= "z" or "0" <= char <= "9")

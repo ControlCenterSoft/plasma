@@ -35,14 +35,15 @@ it covers verified file blocks, shared placement and routed tensor arithmetic
 in one run, but does not pass the full model reader or real-model inference
 gate. A second unscored check indexes a bounded GGUF v3 tensor directory,
 inspects two independent synthetic vocabulary inventories and stages selected
-tensors from test files. It does not tokenize text or decode a real quantized
-model. A third unscored check exercises
-exclusive RAM/GPU placement for multiple models using a simulated device,
-including grouped parallel reads and failure cleanup. These checks are
-joined by a fourth unscored check: two blocks larger than the RAM transfer
-buffer are verified and uploaded concurrently in bounded chunks using a
-simulated device; a failed block rolls back the new group.
-All four checks are visible without changing the 30% score. A separate
+tensors from test files. A third unscored check exercises exclusive RAM/GPU
+placement for multiple models using a simulated device, including grouped
+parallel reads and failure cleanup. A fourth check verifies that two blocks
+larger than the RAM transfer buffer upload concurrently in bounded chunks;
+a failed block rolls back the new group. A fifth check exercises the original
+byte-level BPE text path with two synthetic `gpt2`/`qwen2` vocabularies and
+an ASCII split oracle. Neither the GGUF nor the tokenizer check establishes
+parity against a real model or decodes its quantized weights.
+All five checks are visible without changing the 30% score. A separate
 manual chunked CUDA smoke command is ready for hardware validation, but no
 hardware result has been recorded.
 The adapter in `plasma/cuda_device.py` is only checked against a simulated

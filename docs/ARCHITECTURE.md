@@ -6,11 +6,12 @@ The codebase combines a deterministic expert-residency simulator, a bounded
 file-backed multi-model weight pool, small CPU tensor references, and a
 synchronous CUDA transfer adapter. The reference batch loads selected FP32
 expert matrices and computes independent outputs from two models. It is not
-a full LLM runtime: no real model reader/tokenizer, GPU inference kernels,
+a full LLM runtime: no validated real-model tokenizer, GPU inference kernels,
 KV-cache serving or measured dual-model decode exists yet.
 A bounded GGUF v3 directory reader now exposes F32/F16 tensor spans and
 opaque quantized spans plus bounded tokenizer metadata; it is only a first
-part of the full model reader and does not tokenize text.
+part of the full model reader. A limited original `gpt2`/`qwen2` byte-level
+BPE path handles synthetic vocabularies, but has no real-model parity evidence.
 
 ## Contracts
 
