@@ -57,11 +57,16 @@ class ModelPool:
     """
 
     def __init__(self, ram_bytes: int, gpu_bytes: int, device: DeviceAdapter | None = None,
-                 workers: int = 2):
-        if workers < 1:
+                 workers: int = 2, gpu_headroom_bytes: int = 0):
+        if type(workers) is not int or workers < 1:
             raise ValueError("workers must be positive")
+        if type(gpu_headroom_bytes) is not int or gpu_headroom_bytes < 0:
+            raise ValueError("invalid GPU headroom")
+        if gpu_headroom_bytes and not callable(getattr(device, "memory_info", None)):
+            raise ValueError("GPU headroom requires device memory telemetry")
         self.ledger = ResidencyLedger(gpu_bytes, ram_bytes)
         self._device = device
+        self._gpu_headroom_bytes = gpu_headroom_bytes
         self._loader = StorageLoader(workers, ram_bytes if ram_bytes > 0 else 1)
         self._workers = ThreadPoolExecutor(max_workers=workers)
         self.workers = workers
@@ -143,8 +148,26 @@ class ModelPool:
         # A GPU-only entry must be removed completely on device eviction.
         if size > self.ledger.capacity[tier]:
             return False
+
+        def enough() -> bool:
+            if self.ledger.available(tier) < size:
+                return False
+            probe = getattr(self._device, "memory_info", None) if tier == "gpu" else None
+            if not callable(probe):
+                return True
+            free, total = probe()
+            if (type(free) is not int or type(total) is not int or
+                    not 0 <= free <= total):
+                raise RuntimeError("invalid device memory telemetry")
+            # Driver free memory does not yet include all of our scheduled
+            # reservations. Count pending GPU bytes before admitting another
+            # block; an in-flight allocation may be counted twice, safely.
+            pending = sum(item.size for item in self.ledger.snapshot()
+                          if item.tier == "gpu" and item.state == "reserved")
+            return free >= size + pending + self._gpu_headroom_bytes
+
         for key, entry in tuple(self._entries.items()):
-            if self.ledger.available(tier) >= size:
+            if enough():
                 break
             if entry.pins or not entry.future.done():
                 continue
@@ -158,7 +181,7 @@ class ModelPool:
                     self.ledger.evict(self._ledger_key(entry.block, "gpu"))
             elif tier == "ram" and entry.data is not None:
                 self._remove(key)
-        return size <= self.ledger.available(tier)
+        return enough()
 
     def stage(self, block: ModelBlock, prefer_gpu: bool = True) -> Future[tuple[str, str]]:
         """Schedule an intact host copy, optionally uploading it to the device.
@@ -183,9 +206,13 @@ class ModelPool:
                 raise BufferError("RAM budget exhausted")
             ram_key = self._ledger_key(block, "ram")
             assert self.ledger.reserve(ram_key, "ram", block.size)
-            gpu = bool(prefer_gpu and self._device and
-                       self._make_room("gpu", block.size) and
-                       self.ledger.reserve(self._ledger_key(block, "gpu"), "gpu", block.size))
+            try:
+                gpu = bool(prefer_gpu and self._device and
+                           self._make_room("gpu", block.size) and
+                           self.ledger.reserve(self._ledger_key(block, "gpu"), "gpu", block.size))
+            except BaseException:
+                self.ledger.cancel(ram_key)
+                raise
             try:
                 ready = Event()
                 future = self._workers.submit(self._load, block, gpu, ready)

@@ -40,8 +40,8 @@ placement for multiple models using a simulated device, including grouped
 parallel reads and failure cleanup. A fourth check verifies that two blocks
 larger than the RAM transfer buffer upload concurrently in bounded chunks;
 a failed block rolls back the new group. It also checks overlap with a host
-read when RAM allows and a sequential fallback when it does not. A fifth
-check exercises the original
+read when RAM allows, sequential fallback, and conservative VRAM telemetry
+admission against a simulated device. A fifth check exercises the original
 byte-level BPE text path with two synthetic `gpt2`/`qwen2` vocabularies and
 an ASCII split oracle. Neither the GGUF nor the tokenizer check establishes
 parity against a real model or decodes its quantized weights.

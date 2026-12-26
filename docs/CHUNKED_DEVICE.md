@@ -29,7 +29,12 @@ overlap with a separate host read when feasible, sequential fallback,
 logical RAM bounds, bytes, digest failure, truncated input, copy failure and
 group rollback. They do not prove physical RAM usage or simultaneous CUDA
 transfers: the current CUDA adapter uses synchronous driver calls and can
-serialize writes. On an authorized GPU host,
+serialize writes.
+The pool's optional [device-memory probe](CUDA_DEVICE.md) also checks free
+VRAM and pending transfers before admitting a stream. The simulated-device
+tests cover this early rejection and idle eviction, but no real GPU result.
+
+On an authorized GPU host,
 `python -m benchmarks.chunked_cuda_smoke` creates two independent 2 MiB
 test blocks, uploads them with a 256 KiB RAM budget, reads both back and
 checks cleanup. The command has **not** been run on the target GPU.

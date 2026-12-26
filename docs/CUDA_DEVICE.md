@@ -12,6 +12,15 @@ estimate. That estimate may change before allocation; a successful logical
 memory plan cannot guarantee a successful driver allocation. Reserve device
 headroom and handle allocation failure. `download` has a 1 MiB default limit
 and exists only for diagnostic byte-for-byte readback.
+`ModelPool(..., gpu_headroom_bytes=N)` now checks that estimate before each new
+GPU reservation when the adapter supports `memory_info()`. It subtracts
+pending Plasma reservations, can evict idle GPU copies to make room, and keeps
+active leases pinned. A positive headroom requires telemetry. The default
+headroom is zero; callers must choose a budget appropriate to their host.
+The probe is deliberately conservative and may count an in-flight allocation
+twice. Other processes can change free memory immediately after the probe,
+so allocation errors still need handling. The behavior is tested with a
+simulated changing free-memory report, not on the target GPU.
 The adapter also exposes `allocate(size)` and synchronous
 `write_chunk(handle, offset, bytes)` with ownership and bounds checks for
 the [chunked pool path](CHUNKED_DEVICE.md). These calls have simulated-driver

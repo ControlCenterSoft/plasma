@@ -38,6 +38,21 @@ class ChunkDevice:
         del self.live[handle]
 
 
+class PhysicalBudgetDevice(ChunkDevice):
+    def __init__(self, total, external=0):
+        super().__init__()
+        self.total, self.external = total, external
+
+    def memory_info(self):
+        return (self.total - self.external -
+                sum(len(data) for data in self.live.values()), self.total)
+
+    def allocate(self, size):
+        if self.memory_info()[0] < size:
+            raise MemoryError("simulated device has no physical room")
+        return super().allocate(size)
+
+
 class StreamedTransferTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -134,6 +149,68 @@ class StreamedTransferTests(unittest.TestCase):
                 self.assertFalse(pool._entries)
                 self.assertFalse(device.live)
                 pool.ledger.check()
+
+    def test_device_telemetry_counts_pending_parallel_allocations(self):
+        a = self.block("chat", b"abcdefghijkl")
+        b = self.block("code", b"0123456789AB")
+        device = PhysicalBudgetDevice(total=24, external=4)
+        with ModelPool(4, 24, device, workers=2,
+                       gpu_headroom_bytes=2) as pool:
+            with self.assertRaisesRegex(BufferError, "GPU budget"):
+                with use_tiered_tasks(pool, self.tasks(a, b), chunk_bytes=4):
+                    self.fail("logical space bypassed physical admission")
+            self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
+                             (0, 0))
+            self.assertFalse(pool._entries)
+            self.assertFalse(device.live)
+            pool.ledger.check()
+
+    def test_idle_device_copy_is_evicted_when_physical_vram_is_low(self):
+        a = self.block("chat", b"abcdefghijkl")
+        b = self.block("code", b"0123456789AB")
+        device = PhysicalBudgetDevice(total=20)
+        with ModelPool(4, 24, device, gpu_headroom_bytes=2) as pool:
+            with pool.stage_streamed_device_only(a, 4):
+                pass
+            self.assertEqual(device.memory_info()[0], 8)
+            with pool.stage_streamed_device_only(b, 4) as resident:
+                self.assertEqual(bytes(device.live[resident.device_handle]),
+                                 b"0123456789AB")
+                self.assertNotIn(("chat", "weights"), pool._entries)
+            self.assertEqual(pool.ledger.used("gpu"), 12)
+            pool.ledger.check()
+        self.assertFalse(device.live)
+
+    def test_physical_vram_shortage_preserves_active_device_lease(self):
+        a = self.block("chat", b"abcdefghijkl")
+        b = self.block("code", b"0123456789AB")
+        device = PhysicalBudgetDevice(total=20)
+        with ModelPool(4, 24, device, gpu_headroom_bytes=2) as pool:
+            with pool.stage_streamed_device_only(a, 4) as active:
+                with self.assertRaisesRegex(BufferError, "GPU budget"):
+                    with pool.stage_streamed_device_only(b, 4):
+                        self.fail("active device allocation was evicted")
+                self.assertIn(active.device_handle, device.live)
+                self.assertEqual(pool.ledger.used("gpu"), 12)
+                self.assertNotIn(("code", "weights"), pool._entries)
+            pool.ledger.check()
+
+    def test_bad_device_telemetry_releases_host_reservation(self):
+        block = self.block("chat", b"abcd")
+
+        class BadTelemetry(ChunkDevice):
+            def memory_info(self):
+                return -1, 10
+
+        with ModelPool(4, 4, BadTelemetry()) as pool:
+            with self.assertRaisesRegex(RuntimeError, "telemetry"):
+                pool.stage(block)
+            self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
+                             (0, 0))
+            self.assertFalse(pool._entries)
+
+        with self.assertRaisesRegex(ValueError, "requires device memory telemetry"):
+            ModelPool(4, 4, ChunkDevice(), gpu_headroom_bytes=2)
 
     def test_busy_host_lease_rejects_group_without_losing_cached_copy(self):
         host = self.block("host", b"abc")

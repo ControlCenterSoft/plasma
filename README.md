@@ -55,6 +55,9 @@ An optional verified chunk upload can stage a GPU block larger than the RAM
 transfer buffer. The chunked path remains synchronous and has not been run
 on the target GPU. If enough RAM is free, host-only file reads now overlap
 oversized device streams in the same multi-model request.
+When a device reports free VRAM, admission also checks that estimate and
+pending reservations; an optional safety headroom is configurable. This
+cannot guarantee a later CUDA allocation will succeed.
 
 Run `python -m benchmarks.progress` for the current, test-gated milestone
 percentage and its exact criteria. This is a planning metric, not a claim that
