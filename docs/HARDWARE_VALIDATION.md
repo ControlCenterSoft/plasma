@@ -15,6 +15,8 @@ by `nvidia-smi`); another workload occupied most VRAM during these tests.
 | `python3 -m unittest discover -s tests -q` | Initially 1 intermittent GGUF test failure in 215 tests | Same-size modification sometimes preserved the file timestamp; the test's metadata assertion was nondeterministic |
 | Isolated GGUF test and repeated hardware progress check | Isolated 8 tests passed; second hardware report: 35%, five unscored checks passed | Prompted a deterministic timestamp test and a separate digest test in the next commit |
 | Full suite from the following commit | 1 intermittent cached-routing failure in 216 tests | The development cache also used a timestamp-only key; the next change fingerprints selected bytes |
+| Full suite at `0b962e92a5ce47ec9c2abfea416b810b417d9d52` | **217/217 passed** on the GPU host | Selected expert spans now determine the CPU cache key; source-file checksums matched the fresh checkout |
+| Hardware progress at `0b962e92a5ce47ec9c2abfea416b810b417d9d52` | **35%**, hardware round-trip passed, all five unscored checks passed | `production_ready=false`; no real-model decode |
 
 The first hardware report had one **unscored** GGUF check fail. The repeated
 hardware report passed all five unscored checks. The index's metadata signature
@@ -22,9 +24,10 @@ cannot detect every same-size edit with an unchanged timestamp; selected-block
 SHA-256 verification is the integrity boundary when staging. See
 [GGUF index limits](GGUF_INDEX.md).
 The subsequent full-suite run exposed the same timestamp collision in the
-development CPU expert cache. The follow-up change hashes selected matrix
-spans for cache identity and verifies the digest again on a cache miss. This
-does not replace immutable, trusted assets for a production LLM runner.
+development CPU expert cache. Commit `0b962e92a5ce47ec9c2abfea416b810b417d9d52`
+hashes selected matrix spans for cache identity and verifies the digest again
+on a cache miss. The full suite and the hardware report passed on that commit.
+This does not replace immutable, trusted assets for a production LLM runner.
 
 These are synthetic byte transfers, not two running LLMs. The smoke commands
 do not test CUDA kernel inference, asynchronous DMA overlap, quantized model
@@ -34,4 +37,5 @@ allocation does not prove that future allocations will succeed. Re-run
 `python -m benchmarks.progress --hardware` on the intended device to count
 the five points for a new checkout. Without `--hardware`, the report remains
 at 30% by design. GitHub Actions did not execute any steps for this commit
-because of an account-level billing block.
+because of an account-level billing block. The subsequent push and PR runs
+`51998404138` and `51998408133` also failed before any job step.
