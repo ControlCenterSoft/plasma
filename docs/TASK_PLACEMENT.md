@@ -32,9 +32,27 @@ The code above illustrates the interface: `chat_block`, `code_block` and
 `use_bytes` come from the caller. A heat estimate is a relative planning
 input, not a validated prediction of runtime speed. The result is a momentary
 snapshot; clients must acquire leases before using any device handle. This
-stage does not guarantee atomic admission when other callers concurrently
-change the pool. It does not execute CUDA kernels or any model's forward pass.
+`prepare_tasks` path does not guarantee atomic admission when other callers
+concurrently change the pool. For a request that must keep all blocks from
+loading through consumption, use `use_tasks`:
 
-Next acceptance work: a genuine model reader and tokenizer; pinned admission
-for complete request lifetimes; measured CUDA uploads and decode parity of
-two distinct real LLMs under a shared RAM and VRAM budget.
+```python
+from plasma.task_placement import use_tasks
+
+with use_tasks(pool, tasks, timeout=30.0) as session:
+    # Both models remain pinned until the context exits, including GPU handles.
+    chat_weights = session.blocks[("chat", chat_block.name)]
+    code_weights = session.blocks[("code", code_block.name)]
+    use_bytes(chat_weights.data)
+    use_bytes(code_weights.data)
+```
+
+`use_tasks` plans the complete RAM demand, pins existing and new blocks before
+the reads run, then exposes verified bytes. It releases pins on normal exit,
+timeout, and read failure. GPU placement remains best effort if another
+request has a device lease. It does not execute CUDA kernels or any model's
+forward pass.
+
+Next acceptance work: a genuine model reader and tokenizer; measured CUDA
+uploads, KV-cache accounting, and decode parity of two distinct real LLMs
+under a shared RAM and VRAM budget.

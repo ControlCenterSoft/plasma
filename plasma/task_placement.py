@@ -7,12 +7,12 @@ active leases in the shared model pool can prevent a requested GPU promotion.
 
 from collections import defaultdict
 from concurrent.futures import Future
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from math import isfinite
 from time import monotonic
 
-from .multimodel import ModelBlock, ModelPool
+from .multimodel import ModelBlock, ModelPool, Resident
 
 
 Key = tuple[str, str]
@@ -117,6 +117,12 @@ class StagingResult:
     ram_only: tuple[Key, ...]
 
 
+@dataclass(frozen=True)
+class TaskSession:
+    placement: StagingResult
+    blocks: dict[Key, Resident]
+
+
 class Preparation:
     def __init__(self, pool: ModelPool, plan: TaskPlan,
                  futures: tuple[Future[Key], ...]):
@@ -159,3 +165,20 @@ def prepare_tasks(pool: ModelPool, tasks: list[Task]) -> Preparation:
     futures = tuple(pool.stage(block, prefer_gpu=(block.model, block.name) in preferred)
                     for block in plan.ordered_blocks)
     return Preparation(pool, plan, futures)
+
+
+@contextmanager
+def use_tasks(pool: ModelPool, tasks: list[Task], timeout: float | None = None):
+    """Prepare and retain every required block for a multi-model request.
+
+    The batch is pinned before I/O starts and stays pinned until context exit.
+    Consumers can safely use each exposed host copy or device handle while
+    inside the context. No inference kernel is provided by this module.
+    """
+    plan = plan_tasks(tasks, pool.ledger.capacity["ram"], pool.ledger.capacity["gpu"])
+    with pool.stage_many_pinned(plan.ordered_blocks, frozenset(plan.preferred_gpu)) as futures:
+        placement = Preparation(pool, plan, futures).wait(timeout)
+        with ExitStack() as leases:
+            blocks = {(block.model, block.name): leases.enter_context(
+                pool.lease(block.model, block.name)) for block in plan.ordered_blocks}
+            yield TaskSession(placement, blocks)

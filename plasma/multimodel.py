@@ -151,6 +151,74 @@ class ModelPool:
             ready.set()
             return future
 
+    @contextmanager
+    def stage_many_pinned(self, blocks: tuple[ModelBlock, ...],
+                          preferred_gpu: frozenset[tuple[str, str]] = frozenset()):
+        """Keep a batch resident from scheduling through the caller's use.
+
+        Admission and pinning are one critical section. An unrelated request
+        cannot evict a ready block between an I/O completion and a lease.
+        The GPU tier remains best effort when another request holds a lease.
+        """
+        keys = [self._key(block) for block in blocks]
+        if len(set(keys)) != len(keys) or not preferred_gpu.issubset(keys):
+            raise ValueError("duplicate or unknown batch block")
+        for block in blocks:
+            self._validate(block)
+        pinned: list[tuple[str, str]] = []
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("pool is closed")
+            new_bytes = 0
+            for block, key in zip(blocks, keys):
+                entry = self._entries.get(key)
+                if entry is not None and entry.block != block:
+                    raise ValueError("block identity changed")
+                if entry is None:
+                    new_bytes += block.size
+            try:
+                # Protect existing requested blocks before considering any
+                # evictions needed for the new host allocations.
+                for key in keys:
+                    entry = self._entries.get(key)
+                    if entry is not None:
+                        entry.pins += 1
+                        pinned.append(key)
+                if not self._make_room("ram", new_bytes):
+                    raise BufferError("RAM budget exhausted for pinned batch")
+                # Release idle GPU copies that this task does not prefer.
+                # An entry with another lease still owns its device handle.
+                for key in keys:
+                    entry = self._entries.get(key)
+                    if (entry is not None and key not in preferred_gpu and
+                            entry.pins == 1 and entry.handle is not None):
+                        assert self._device is not None
+                        self._device.free(entry.handle)
+                        entry.handle = None
+                        self.ledger.evict(self._ledger_key(entry.block, "gpu"))
+                futures = []
+                for block, key in zip(blocks, keys):
+                    futures.append(self.stage(block, prefer_gpu=key in preferred_gpu))
+                    if key not in pinned:
+                        self._entries[key].pins += 1
+                        pinned.append(key)
+                self.ledger.check()
+            except BaseException:
+                for key in pinned:
+                    entry = self._entries.get(key)
+                    if entry is not None:
+                        entry.pins -= 1
+                raise
+        try:
+            yield tuple(futures)
+        finally:
+            with self._lock:
+                for key in pinned:
+                    entry = self._entries.get(key)
+                    if entry is not None:
+                        entry.pins -= 1
+                self.ledger.check()
+
     def _load(self, block: ModelBlock, gpu: bool, ready: Event) -> tuple[str, str]:
         ready.wait()
         key = self._key(block)

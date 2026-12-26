@@ -32,7 +32,9 @@ Performance claims require a fixed model, workload, hardware profile, baseline, 
 Research components exist for small CPU tensor operations, file integrity,
 event simulation, residency accounting and parallel staging of verified blocks
 from multiple models. Staging uses actual file reads and can call an injected
-device-copy adapter; no CUDA adapter or full LLM inference path exists yet.
+device-copy adapter. Request-lifetime pins protect concurrently staged models
+from eviction while their bytes or device handles are in use. No CUDA adapter
+or full LLM inference path exists yet.
 
 Run `python -m benchmarks.progress` for the current, test-gated milestone
 percentage and its exact criteria. This is a planning metric, not a claim that

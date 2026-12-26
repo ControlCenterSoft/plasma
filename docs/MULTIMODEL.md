@@ -42,3 +42,4 @@ admission; an independent model format reader; concurrent decode and
 correctness comparison on two real models.
 
 For concurrent task-specific GPU preferences, see [task placement](TASK_PLACEMENT.md).
+For request-lifetime protection of multiple models, use `use_tasks` there.

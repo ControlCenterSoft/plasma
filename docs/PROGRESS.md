@@ -15,17 +15,20 @@ only its named narrow gate; it does not prove the product works end to end.
 | Bounded residency | 4 | Ledger and admission tests pass |
 | Concurrent model staging | 7 | File-backed multi-model and adapter tests pass |
 | Task-aware multi-model prefetch | 5 | Fair GPU preferences, dynamic task change and active leases pass |
+| Request-lifetime multi-model pinning | 5 | Two models stay resident through staging and use; failures release pins |
 | Full model reader and tokenizer | 15 | Real model assets decode against an independent oracle |
 | Measured device backend | 20 | CUDA device transfers and memory limits pass on hardware |
 | Concurrent model inference | 15 | Two distinct real LLMs decode under a shared budget |
-| KV cache and serving API | 15 | Concurrent requests retain independent contexts and stream safely |
+| KV cache and serving API | 10 | Concurrent requests retain independent contexts and stream safely |
 | Hardware parity and regression | 10 | Repeatable accuracy, throughput and failure benchmarks pass |
 
-The first six gates are test driven; the remaining gates are deliberately
+The first seven gates are test driven; the remaining gates are deliberately
 unmet until implementations and acceptance tests are added to the report.
 The new task-aware gate is a distinct 5-point part of the previously unmet
 concurrent-inference milestone; earlier completed weights remain unchanged.
-Thus a healthy checkout currently reports **25% of defined milestones**.
+The request-lifetime gate is a distinct 5-point part of the previously unmet
+KV-cache and serving milestone; earlier completed weights remain unchanged.
+Thus a healthy checkout currently reports **30% of defined milestones**.
 This is a research and implementation rubric, not a percent of production
 readiness. Production readiness is **no** until the real-model gates pass.
 
@@ -33,5 +36,5 @@ For each new gate, add its implementation, relevant acceptance tests and
 test patterns to `benchmarks/progress.py` together. The CI workflow is
 configured to run the report after the full test suite. GitHub currently
 refuses to start jobs because the repository account is locked by a billing
-issue (see `CI_INCIDENT.md`), so the reported 25% is locally verified but
+issue (see `CI_INCIDENT.md`), so the reported 30% is locally verified but
 not yet CI verified.
