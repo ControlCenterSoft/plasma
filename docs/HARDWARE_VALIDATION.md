@@ -14,12 +14,17 @@ by `nvidia-smi`); another workload occupied most VRAM during these tests.
 | `python3 -m benchmarks.chunked_cuda_smoke` | Two 2 MiB blocks uploaded with one 256 KiB logical RAM transfer budget, read back and freed | Bounded synchronous chunk path; still unscored |
 | `python3 -m unittest discover -s tests -q` | Initially 1 intermittent GGUF test failure in 215 tests | Same-size modification sometimes preserved the file timestamp; the test's metadata assertion was nondeterministic |
 | Isolated GGUF test and repeated hardware progress check | Isolated 8 tests passed; second hardware report: 35%, five unscored checks passed | Prompted a deterministic timestamp test and a separate digest test in the next commit |
+| Full suite from the following commit | 1 intermittent cached-routing failure in 216 tests | The development cache also used a timestamp-only key; the next change fingerprints selected bytes |
 
 The first hardware report had one **unscored** GGUF check fail. The repeated
 hardware report passed all five unscored checks. The index's metadata signature
 cannot detect every same-size edit with an unchanged timestamp; selected-block
 SHA-256 verification is the integrity boundary when staging. See
 [GGUF index limits](GGUF_INDEX.md).
+The subsequent full-suite run exposed the same timestamp collision in the
+development CPU expert cache. The follow-up change hashes selected matrix
+spans for cache identity and verifies the digest again on a cache miss. This
+does not replace immutable, trusted assets for a production LLM runner.
 
 These are synthetic byte transfers, not two running LLMs. The smoke commands
 do not test CUDA kernel inference, asynchronous DMA overlap, quantized model

@@ -1,5 +1,6 @@
 """On-demand CPU MoE routing with a reusable decoded expert cache."""
 from dataclasses import dataclass
+from hashlib import sha256
 from math import isfinite
 from pathlib import Path
 from .cpu_reference import softmax, feedforward
@@ -13,15 +14,33 @@ class ExpertSource:
     spans: ExpertSpans
 
 
-def _identity(source: ExpertSource) -> str:
-    """Best-effort identity for development; not a cryptographic integrity check."""
+def _identity(source: ExpertSource) -> tuple[str, str]:
+    """Hash selected spans so timestamp collisions do not reuse stale experts.
+
+    This CPU reference re-reads the selected bytes on every cache lookup.
+    Production callers should prefer a trusted, immutable digest manifest.
+    """
     path = Path(source.path).resolve(strict=True)
     stat = path.stat()
     spans = source.spans
+    digest = sha256()
+    with path.open("rb") as stream:
+        for span in (spans.gate, spans.up, spans.down):
+            if span.offset < 0 or span.rows <= 0 or span.cols <= 0:
+                raise ValueError("invalid expert span")
+            stream.seek(span.offset)
+            remaining = span.size
+            while remaining:
+                data = stream.read(min(remaining, 1024 * 1024))
+                if not data:
+                    raise EOFError("incomplete matrix")
+                digest.update(data)
+                remaining -= len(data)
     fields = tuple((s.offset, s.rows, s.cols) for s in
                    (spans.gate, spans.up, spans.down))
-    return repr((str(path), stat.st_dev, stat.st_ino, stat.st_size,
-                 stat.st_mtime_ns, fields))
+    value = digest.hexdigest()
+    return (repr((str(path), stat.st_dev, stat.st_ino, stat.st_size,
+                  stat.st_mtime_ns, fields, value)), value)
 
 
 def execute(x: list[float], logits: list[float],
@@ -39,8 +58,9 @@ def execute(x: list[float], logits: list[float],
     output = [0.0] * len(x)
     for index in chosen:
         source = experts[index]
-        key = _identity(source)
-        item = cache.get(key, source.path, source.spans)
+        key, digest = _identity(source)
+        item = cache.get(key, source.path, source.spans,
+                         expected_digest=digest)
         values = feedforward(x, item.gate, item.up, item.down)
         if len(values) != len(x):
             raise ValueError("expert output mismatch")

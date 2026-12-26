@@ -1,6 +1,7 @@
 import struct
 import tempfile
 import unittest
+import os
 from pathlib import Path
 from plasma.cached_routing import ExpertSource, execute
 from plasma.expert_cache import ExpertCache
@@ -29,7 +30,10 @@ class CachedRoutingTests(unittest.TestCase):
     def test_modified_file_invalidates(self):
         cache = ExpertCache(24)
         first = execute([1.], [1.], [self.source], 1, cache)
+        original = self.path.stat()
         self.path.write_bytes(struct.pack("<fff", 2., 2., 3.))
+        # A same-size edit with an unchanged timestamp must still miss.
+        os.utime(self.path, ns=(original.st_atime_ns, original.st_mtime_ns))
         second = execute([1.], [1.], [self.source], 1, cache)
         self.assertNotEqual(first, second)
         self.assertEqual(cache.misses, 2)

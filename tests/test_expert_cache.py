@@ -46,6 +46,13 @@ class ExpertCacheTests(unittest.TestCase):
         with self.assertRaises(EOFError):
             ExpertCache(12).get("a", self.path, self.spans)
 
+    def test_digest_mismatch_does_not_cache_changed_expert(self):
+        cache = ExpertCache(12)
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            cache.get("a", self.path, self.spans, expected_digest="0" * 64)
+        self.assertEqual(cache.used_bytes, 0)
+        self.assertEqual(cache.hits, 0)
+
     def test_clear(self):
         cache = ExpertCache(12)
         cache.get("a", self.path, self.spans)
