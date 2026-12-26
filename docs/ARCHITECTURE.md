@@ -8,6 +8,8 @@ synchronous CUDA transfer adapter. The reference batch loads selected FP32
 expert matrices and computes independent outputs from two models. It is not
 a full LLM runtime: no real model reader/tokenizer, GPU inference kernels,
 KV-cache serving or measured dual-model decode exists yet.
+A bounded GGUF v3 directory reader now exposes F32/F16 tensor spans and
+opaque quantized spans; it is only a first part of the full model reader.
 
 ## Contracts
 

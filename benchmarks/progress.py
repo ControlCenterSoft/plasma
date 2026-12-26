@@ -29,6 +29,7 @@ GATES = (
 # acceptance gate they contribute to remains open. They carry no points.
 UNSCORED_CHECKS = (
     ("two_model_cpu_reference_execution", "test_reference_batch.py"),
+    ("bounded_gguf_tensor_directory", "test_gguf_index.py"),
 )
 
 

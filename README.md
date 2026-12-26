@@ -38,6 +38,9 @@ CUDA Driver API adapter is available for hardware validation, but has only
 been tested against a simulated driver so far. A small routed CPU reference
 now evaluates selected file-backed experts from two models while their blocks
 remain pinned in the shared pool. It is not a full LLM inference path.
+A bounded, independently written GGUF v3 directory reader can locate and
+integrity-check selected tensors, including opaque quantized spans. It has
+not decoded a real model or its tokenizer.
 
 Run `python -m benchmarks.progress` for the current, test-gated milestone
 percentage and its exact criteria. This is a planning metric, not a claim that
@@ -46,6 +49,7 @@ chooses GPU preferences across multiple model workloads; see also
 [progress and next gates](docs/PROGRESS.md).
 The [two-model CPU reference](docs/REFERENCE_BATCH.md) describes the
 end-to-end file, placement and arithmetic check and its limits.
+See [GGUF index limits](docs/GGUF_INDEX.md) for the file-format subset.
 
 On an authorized NVIDIA GPU host, run `python -m benchmarks.cuda_smoke` to
 verify two independent file-backed transfers and byte-for-byte readback.
