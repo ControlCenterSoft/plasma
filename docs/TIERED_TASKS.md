@@ -1,0 +1,34 @@
+# Exclusive RAM and GPU placement for several models
+
+The ordinary `use_tasks` path keeps a RAM copy of every block, even when it
+also uploads one to the device. `use_tiered_tasks` offers a separate mode:
+task heat and per-model fairness select device blocks, while the remaining
+blocks stay in RAM. After integrity verification and upload, it releases the
+RAM copy of each device block. A device-only lease exposes a handle and
+`data=None`. The device handle stays pinned for the whole request.
+
+`plan_tiered_tasks` rejects plans when the RAM-only blocks do not fit RAM,
+the device blocks do not fit the GPU budget, or any device block exceeds
+the available RAM for its temporary upload buffer. Upload groups use as many
+parallel reads as fit that RAM buffer; groups proceed in sequence when RAM is
+smaller. On a failed transfer or digest check, the pool releases reservations
+and no corrupted block is exposed. Device-only entries are removed entirely
+if their GPU allocation is evicted; no entry is left without either tier.
+Successfully loaded blocks may remain cached after a different block fails;
+the failed block's reservations are released.
+
+The tests cover two models with two 4-byte blocks and only 4 bytes of RAM:
+both handles remain on an 8-byte simulated device and RAM is free for other
+work. A second test synchronizes two file reads to confirm they overlap when
+RAM can hold both transfer buffers. A third tests a three-model hybrid with
+two blocks on the simulated device and one in RAM.
+
+This is **logical budget accounting with a simulated adapter**, not proof of
+real VRAM usage. The optional real CUDA transfer adapter is synchronous and
+has not yet been run on the target GPU. There is no GPU inference kernel to
+consume device-only weights. Concurrent unrelated requests can occupy
+capacity during a staged tiered request and cause it to fail; atomic
+cross-request admission and chunked transfers are still open work. The CPU
+reference requires RAM bytes and therefore uses the original `use_tasks`
+mode. A 15-point measured device backend milestone and the 15-point real
+two-model inference milestone remain unpassed.

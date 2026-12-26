@@ -8,6 +8,9 @@ before asking a supplied adapter to upload. A completed transfer retains its
 RAM copy. When device capacity is full, staging falls back to RAM; `promote`
 can try again later. An unused least-recently-used block may be evicted to
 make room. A `lease` pins it while code uses its bytes or device handle.
+The optional `stage_device_only_many` and `use_tiered_tasks` path deliberately
+releases host copies after verified upload; those leases expose `data=None`
+and a device handle. See [tiered tasks](TIERED_TASKS.md).
 
 ```python
 from plasma.multimodel import ModelBlock, ModelPool
@@ -37,9 +40,9 @@ decoding, two-model inference, KV-cache placement and production workloads
 remain unverified. Device uploads currently run in the loading workers; a
 future backend needs asynchronous transfer events and separate lanes.
 
-Next: a real CUDA adapter and device memory telemetry; per-model KV-cache
-admission; an independent model format reader; concurrent decode and
-correctness comparison on two real models.
+Next: verify the available CUDA adapter on hardware and measure actual memory
+limits; add per-model KV-cache admission, complete model and tokenizer
+decoding, then compare concurrent decode on two real models.
 
 For concurrent task-specific GPU preferences, see [task placement](TASK_PLACEMENT.md).
 For request-lifetime protection of multiple models, use `use_tasks` there.

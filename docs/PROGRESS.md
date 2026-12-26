@@ -35,8 +35,10 @@ it covers verified file blocks, shared placement and routed tensor arithmetic
 in one run, but does not pass the full model reader or real-model inference
 gate. A second unscored check indexes a bounded GGUF v3 tensor directory and
 stages selected tensors from two independent test files. It does not decode
-a real quantized model or its tokenizer. Both checks are visible without
-changing the 30% score.
+a real quantized model or its tokenizer. A third unscored check exercises
+exclusive RAM/GPU placement for multiple models using a simulated device,
+including grouped parallel reads and failure cleanup. These checks are
+visible without changing the 30% score.
 The adapter in `plasma/cuda_device.py` is only checked against a simulated
 driver. It has not changed the GPU gates or the percentage. On a real GPU,
 `python -m benchmarks.progress --hardware` runs the bounded round-trip

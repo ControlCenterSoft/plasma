@@ -6,7 +6,7 @@ may copy them to device memory. It does not execute a language model.
 
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 import hmac
@@ -34,7 +34,7 @@ class ModelBlock:
 
 @dataclass(frozen=True)
 class Resident:
-    data: bytes
+    data: bytes | None
     device_handle: object | None
 
 
@@ -98,7 +98,7 @@ class ModelPool:
         del self._entries[key]
 
     def _make_room(self, tier: str, size: int) -> bool:
-        # A GPU eviction retains the host copy, so it remains immediately usable.
+        # A GPU-only entry must be removed completely on device eviction.
         if size > self.ledger.capacity[tier]:
             return False
         for key, entry in tuple(self._entries.items()):
@@ -107,11 +107,14 @@ class ModelPool:
             if entry.pins or not entry.future.done():
                 continue
             if tier == "gpu" and entry.handle is not None:
-                assert self._device is not None
-                self._device.free(entry.handle)
-                entry.handle = None
-                self.ledger.evict(self._ledger_key(entry.block, "gpu"))
-            elif tier == "ram":
+                if entry.data is None:
+                    self._remove(key)
+                else:
+                    assert self._device is not None
+                    self._device.free(entry.handle)
+                    entry.handle = None
+                    self.ledger.evict(self._ledger_key(entry.block, "gpu"))
+            elif tier == "ram" and entry.data is not None:
                 self._remove(key)
         return size <= self.ledger.available(tier)
 
@@ -119,7 +122,9 @@ class ModelPool:
         """Schedule an intact host copy, optionally uploading it to the device.
 
         If the device is unavailable or full, keep the block in RAM. A caller
-        can later call promote to request device residency again.
+        can later call promote to request device residency again. An existing
+        GPU-only block retains its handle but has no host bytes; use a lease
+        to inspect the actual tiers before consuming it.
         """
         self._validate(block)
         key = self._key(block)
@@ -153,7 +158,8 @@ class ModelPool:
 
     @contextmanager
     def stage_many_pinned(self, blocks: tuple[ModelBlock, ...],
-                          preferred_gpu: frozenset[tuple[str, str]] = frozenset()):
+                          preferred_gpu: frozenset[tuple[str, str]] = frozenset(),
+                          *, host_required: bool = True):
         """Keep a batch resident from scheduling through the caller's use.
 
         Admission and pinning are one critical section. An unrelated request
@@ -174,6 +180,9 @@ class ModelPool:
                 entry = self._entries.get(key)
                 if entry is not None and entry.block != block:
                     raise ValueError("block identity changed")
+                if (entry is not None and entry.future.done() and entry.data is None
+                        and (host_required or key not in preferred_gpu)):
+                    raise BufferError("host copy is not resident")
                 if entry is None:
                     new_bytes += block.size
             try:
@@ -222,6 +231,7 @@ class ModelPool:
     def _load(self, block: ModelBlock, gpu: bool, ready: Event) -> tuple[str, str]:
         ready.wait()
         key = self._key(block)
+        handle = None
         try:
             # The loader reads an exact range; the digest verifies the bytes
             # actually retained rather than a mutable source path.
@@ -241,6 +251,9 @@ class ModelPool:
             return key
         except BaseException:
             with self._lock:
+                if handle is not None:
+                    assert self._device is not None
+                    self._device.free(handle)
                 # The future is still running; release only its own reservations.
                 for tier in ("ram", "gpu"):
                     ledger_key = self._ledger_key(block, tier)
@@ -249,6 +262,52 @@ class ModelPool:
                         (self.ledger.cancel if allocation.state == "reserved" else self.ledger.evict)(ledger_key)
                 self._entries.pop(key, None)
             raise
+
+    @contextmanager
+    def stage_device_only(self, block: ModelBlock):
+        """Pin one verified device copy and release its host copy."""
+        with self.stage_device_only_many((block,)) as residents:
+            yield residents[self._key(block)]
+
+    @contextmanager
+    def stage_device_only_many(self, blocks: tuple[ModelBlock, ...]):
+        """Verify/upload a bounded parallel group, then release host copies.
+
+        The combined temporary host allocations must fit RAM. Already leased
+        host copies cannot be discarded. The device adapter must be safe for
+        calls from multiple staging workers. No GPU arithmetic is implied.
+        """
+        if not blocks:
+            raise ValueError("empty device-only group")
+        if self._device is None:
+            raise RuntimeError("device adapter required")
+        keys = tuple(self._key(block) for block in blocks)
+        with self.stage_many_pinned(blocks, frozenset(keys),
+                                    host_required=False) as futures:
+            failure = None
+            for future in futures:
+                try:
+                    future.result()
+                except BaseException as error:
+                    if failure is None:
+                        failure = error
+            if failure is not None:
+                raise failure
+            for key in keys:
+                if not self.promote(*key):
+                    raise BufferError("GPU budget exhausted for device-only block")
+            with self._lock:
+                if any(self._entries[key].data is not None and
+                       self._entries[key].pins != 1 for key in keys):
+                    raise BufferError("host copy has another active lease")
+                for block, key in zip(blocks, keys):
+                    entry = self._entries[key]
+                    if entry.data is not None:
+                        entry.data = None
+                        self.ledger.evict(self._ledger_key(block, "ram"))
+                self.ledger.check()
+            with ExitStack() as leases:
+                yield {key: leases.enter_context(self.lease(*key)) for key in keys}
 
     @contextmanager
     def lease(self, model: str, name: str):
@@ -275,6 +334,8 @@ class ModelPool:
                 raise RuntimeError("block is not ready")
             if entry.handle is not None:
                 return True
+            if entry.data is None:
+                raise RuntimeError("block has no retained host or device copy")
             if self._device is None or not self._make_room("gpu", entry.block.size):
                 return False
             key = self._ledger_key(entry.block, "gpu")

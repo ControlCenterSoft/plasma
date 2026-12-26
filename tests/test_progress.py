@@ -12,7 +12,8 @@ class ProgressEvidenceTests(unittest.TestCase):
         self.assertIsNone(result["hardware_evidence"])
         self.assertEqual(result["unscored_checks"], [
             {"check": "two_model_cpu_reference_execution", "passed": True},
-            {"check": "bounded_gguf_tensor_directory", "passed": True}])
+            {"check": "bounded_gguf_tensor_directory", "passed": True},
+            {"check": "exclusive_ram_gpu_multi_model_placement", "passed": True}])
         self.assertFalse(next(g for g in result["gates"]
                               if g["gate"] == "cuda_two_model_roundtrip")["passed"])
 

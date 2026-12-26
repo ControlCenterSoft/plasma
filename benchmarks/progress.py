@@ -30,6 +30,7 @@ GATES = (
 UNSCORED_CHECKS = (
     ("two_model_cpu_reference_execution", "test_reference_batch.py"),
     ("bounded_gguf_tensor_directory", "test_gguf_index.py"),
+    ("exclusive_ram_gpu_multi_model_placement", "test_tiered_tasks.py"),
 )
 
 

@@ -41,6 +41,10 @@ remain pinned in the shared pool. It is not a full LLM inference path.
 A bounded, independently written GGUF v3 directory reader can locate and
 integrity-check selected tensors, including opaque quantized spans. It has
 not decoded a real model or its tokenizer.
+An optional tiered request path can release a verified GPU block's host copy,
+so two models can fit across RAM and VRAM even when their combined blocks do
+not fit RAM alone. The tiered path has only used a simulated device in tests;
+GPU handles still require a future inference backend to perform arithmetic.
 
 Run `python -m benchmarks.progress` for the current, test-gated milestone
 percentage and its exact criteria. This is a planning metric, not a claim that
@@ -50,6 +54,7 @@ chooses GPU preferences across multiple model workloads; see also
 The [two-model CPU reference](docs/REFERENCE_BATCH.md) describes the
 end-to-end file, placement and arithmetic check and its limits.
 See [GGUF index limits](docs/GGUF_INDEX.md) for the file-format subset.
+See [exclusive tier placement](docs/TIERED_TASKS.md) for memory limits.
 
 On an authorized NVIDIA GPU host, run `python -m benchmarks.cuda_smoke` to
 verify two independent file-backed transfers and byte-for-byte readback.

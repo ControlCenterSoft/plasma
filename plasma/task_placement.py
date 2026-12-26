@@ -124,6 +124,41 @@ class TaskSession:
     blocks: dict[Key, Resident]
 
 
+@dataclass(frozen=True)
+class TieredPlan:
+    gpu_only: tuple[ModelBlock, ...]
+    ram_only: tuple[ModelBlock, ...]
+    steady_ram_bytes: int
+    gpu_bytes: int
+    transfer_buffer_bytes: int
+    models: tuple[str, ...]
+
+
+def plan_tiered_tasks(tasks: list[Task], ram_bytes: int,
+                      gpu_bytes: int) -> TieredPlan:
+    """Place each selected block exclusively in RAM or GPU memory.
+
+    Device blocks use RAM briefly for upload and integrity verification.
+    The peak temporary allocation is one complete block. GPU choices use
+    the same per-model fairness and task heat ranking as plan_tasks.
+    """
+    if not tasks or ram_bytes < 0 or gpu_bytes < 0:
+        raise ValueError("empty task batch or negative memory budget")
+    virtual_ram = sum(demand.block.size for task in tasks for demand in task.blocks)
+    base = plan_tasks(tasks, virtual_ram, gpu_bytes)
+    gpu_keys = set(base.preferred_gpu)
+    gpu = tuple(block for block in base.ordered_blocks
+                if (block.model, block.name) in gpu_keys)
+    host = tuple(block for block in base.ordered_blocks
+                 if (block.model, block.name) not in gpu_keys)
+    host_bytes = sum(block.size for block in host)
+    transfer_bytes = max((block.size for block in gpu), default=0)
+    if host_bytes > ram_bytes or transfer_bytes > ram_bytes:
+        raise BufferError("tiered placement exceeds RAM or transfer budget")
+    return TieredPlan(gpu, host, host_bytes, sum(block.size for block in gpu),
+                      transfer_bytes, base.models)
+
+
 class Preparation:
     def __init__(self, pool: ModelPool, plan: TaskPlan,
                  futures: tuple[Future[Key], ...]):
@@ -195,3 +230,49 @@ def use_tasks(pool: ModelPool, tasks: list[Task], timeout: float | None = None):
             blocks = {(block.model, block.name): leases.enter_context(
                 pool.lease(block.model, block.name)) for block in plan.ordered_blocks}
             yield TaskSession(placement, blocks)
+
+
+@contextmanager
+def use_tiered_tasks(pool: ModelPool, tasks: list[Task]):
+    """Keep several models in exclusive RAM/GPU tiers through a request.
+
+    GPU-only blocks are verified and uploaded one by one when RAM cannot
+    hold the full batch. All GPU handles remain pinned while RAM-only blocks
+    load in parallel. GPU-only residents expose a handle and no host bytes;
+    callers need a separate device compute backend to consume that handle.
+    """
+    plan = plan_tiered_tasks(tasks, pool.ledger.capacity["ram"],
+                             pool.ledger.capacity["gpu"])
+    if plan.gpu_only and pool._device is None:
+        raise RuntimeError("device adapter required for tiered placement")
+    with ExitStack() as leases:
+        group: list[ModelBlock] = []
+        group_bytes = 0
+        for block in plan.gpu_only:
+            if group and group_bytes + block.size > pool.ledger.capacity["ram"]:
+                leases.enter_context(pool.stage_device_only_many(tuple(group)))
+                group, group_bytes = [], 0
+            group.append(block)
+            group_bytes += block.size
+        if group:
+            leases.enter_context(pool.stage_device_only_many(tuple(group)))
+        futures = leases.enter_context(pool.stage_many_pinned(plan.ram_only))
+        failure = None
+        for future in futures:
+            try:
+                future.result()
+            except BaseException as error:
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            raise failure
+        blocks = {(block.model, block.name): leases.enter_context(
+            pool.lease(block.model, block.name))
+            for block in (*plan.gpu_only, *plan.ram_only)}
+        actual = tuple(sorted(key for key, resident in blocks.items()
+                              if resident.device_handle is not None))
+        host = tuple(sorted(key for key, resident in blocks.items()
+                            if resident.device_handle is None))
+        yield TaskSession(StagingResult(tuple(sorted(
+            (block.model, block.name) for block in plan.gpu_only)), actual, host),
+                          blocks)
