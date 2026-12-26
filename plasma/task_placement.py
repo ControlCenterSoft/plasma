@@ -1,0 +1,161 @@
+"""Task-aware, multi-model prefetch planning and staging.
+
+This module uses independently supplied demand estimates. It neither predicts
+future requests nor runs inference kernels. The placement plan is a preference:
+active leases in the shared model pool can prevent a requested GPU promotion.
+"""
+
+from collections import defaultdict
+from concurrent.futures import Future
+from contextlib import ExitStack
+from dataclasses import dataclass
+from math import isfinite
+from time import monotonic
+
+from .multimodel import ModelBlock, ModelPool
+
+
+Key = tuple[str, str]
+
+
+@dataclass(frozen=True)
+class Demand:
+    block: ModelBlock
+    heat: float
+
+
+@dataclass(frozen=True)
+class Task:
+    identifier: str
+    model: str
+    blocks: tuple[Demand, ...]
+
+
+@dataclass(frozen=True)
+class TaskPlan:
+    ordered_blocks: tuple[ModelBlock, ...]
+    preferred_gpu: tuple[Key, ...]
+    required_ram_bytes: int
+    planned_gpu_bytes: int
+    models: tuple[str, ...]
+
+
+def plan_tasks(tasks: list[Task], ram_bytes: int, gpu_bytes: int) -> TaskPlan:
+    """Plan deterministic shared placement with one GPU candidate per model.
+
+    If all models' hottest blocks fit together, give each model one GPU
+    position before filling remaining space. When even those cannot fit,
+    prefer the highest estimated heat per byte. No model is silently omitted
+    from host admission; oversized combined RAM demand is rejected up front.
+    """
+    if ram_bytes < 0 or gpu_bytes < 0:
+        raise ValueError("negative memory budget")
+    blocks: dict[Key, ModelBlock] = {}
+    heat: dict[Key, float] = defaultdict(float)
+    ids: set[str] = set()
+    for task in tasks:
+        if not task.identifier or task.identifier in ids or not task.model or not task.blocks:
+            raise ValueError("invalid or duplicate task")
+        ids.add(task.identifier)
+        task_keys: set[Key] = set()
+        for demand in task.blocks:
+            block = demand.block
+            ModelPool._validate(block)
+            if block.model != task.model or not isfinite(demand.heat) or demand.heat < 0:
+                raise ValueError("invalid task demand")
+            key = (block.model, block.name)
+            if key in task_keys:
+                raise ValueError("duplicate block in task")
+            task_keys.add(key)
+            if key in blocks and blocks[key] != block:
+                raise ValueError("conflicting block metadata")
+            blocks[key] = block
+            heat[key] += demand.heat
+            if not isfinite(heat[key]):
+                raise ValueError("combined task heat overflow")
+    if sum(b.size for b in blocks.values()) > ram_bytes:
+        raise BufferError("simultaneous models exceed RAM budget")
+
+    by_model: dict[str, list[Key]] = defaultdict(list)
+    for key in blocks:
+        by_model[key[0]].append(key)
+
+    def rank(key: Key) -> tuple[float, float, str, str]:
+        return (-heat[key] / blocks[key].size, -heat[key], key[0], key[1])
+
+    for keys in by_model.values():
+        keys.sort(key=rank)
+    models = tuple(sorted(by_model))
+    # Interleave host I/O across models so a large model does not queue all
+    # its reads ahead of another model's first block.
+    order = tuple(blocks[key] for index in range(max((len(v) for v in by_model.values()), default=0))
+                  for model in models for key in by_model[model][index:index + 1])
+
+    chosen: set[Key] = set()
+    free = gpu_bytes
+    heads = [by_model[model][0] for model in models]
+    if sum(blocks[key].size for key in heads) <= free:
+        chosen.update(heads)
+        free -= sum(blocks[key].size for key in heads)
+    else:
+        for key in sorted(heads, key=rank):
+            if blocks[key].size <= free:
+                chosen.add(key)
+                free -= blocks[key].size
+    for key in sorted((key for key in blocks if key not in chosen), key=rank):
+        if blocks[key].size <= free:
+            chosen.add(key)
+            free -= blocks[key].size
+    return TaskPlan(order, tuple(sorted(chosen)),
+                    sum(b.size for b in blocks.values()), gpu_bytes - free, models)
+
+
+@dataclass(frozen=True)
+class StagingResult:
+    preferred_gpu: tuple[Key, ...]
+    actual_gpu: tuple[Key, ...]
+    ram_only: tuple[Key, ...]
+
+
+class Preparation:
+    def __init__(self, pool: ModelPool, plan: TaskPlan,
+                 futures: tuple[Future[Key], ...]):
+        self.pool, self.plan, self.futures = pool, plan, futures
+
+    def wait(self, timeout: float | None = None) -> StagingResult:
+        """Wait for all reads and attempt preferred GPU promotions.
+
+        This result is an instantaneous snapshot, not an inference lease.
+        Consumers must lease blocks for the full duration of their use.
+        """
+        if timeout is not None and (not isfinite(timeout) or timeout < 0):
+            raise ValueError("invalid timeout")
+        deadline = None if timeout is None else monotonic() + timeout
+        for future in self.futures:
+            future.result(timeout=None if deadline is None else max(0, deadline - monotonic()))
+        preferred = set(self.plan.preferred_gpu)
+        with ExitStack() as leases:
+            for block in self.plan.ordered_blocks:
+                key = (block.model, block.name)
+                if key in preferred:
+                    leases.enter_context(self.pool.lease(*key))
+            for block in self.plan.ordered_blocks:
+                if (block.model, block.name) in preferred:
+                    self.pool.promote(block.model, block.name)
+            actual = []
+            ram_only = []
+            for block in self.plan.ordered_blocks:
+                key = (block.model, block.name)
+                with self.pool.lease(*key) as resident:
+                    (actual if resident.device_handle is not None else ram_only).append(key)
+            return StagingResult(self.plan.preferred_gpu, tuple(sorted(actual)),
+                                 tuple(sorted(ram_only)))
+
+
+def prepare_tasks(pool: ModelPool, tasks: list[Task]) -> Preparation:
+    """Dispatch independent file reads without serially awaiting a model."""
+    plan = plan_tasks(tasks, pool.ledger.capacity["ram"], pool.ledger.capacity["gpu"])
+    preferred = set(plan.preferred_gpu)
+    futures = tuple(pool.stage(block, prefer_gpu=(block.model, block.name) in preferred)
+                    for block in plan.ordered_blocks)
+    return Preparation(pool, plan, futures)

@@ -40,3 +40,5 @@ future backend needs asynchronous transfer events and separate lanes.
 Next: a real CUDA adapter and device memory telemetry; per-model KV-cache
 admission; an independent model format reader; concurrent decode and
 correctness comparison on two real models.
+
+For concurrent task-specific GPU preferences, see [task placement](TASK_PLACEMENT.md).

@@ -14,9 +14,10 @@ GATES = (
     ("deterministic_scheduling", 3, ("test_events.py", "test_multirequest.py")),
     ("bounded_residency", 4, ("test_residency.py", "test_orchestrator.py")),
     ("concurrent_multimodel_staging", 7, ("test_multimodel.py",)),
+    ("task_aware_multimodel_prefetch", 5, ("test_task_placement.py",)),
     ("full_model_reader_and_tokenizer", 15, ()),
     ("measured_device_backend", 20, ()),
-    ("concurrent_model_inference", 20, ()),
+    ("concurrent_model_inference", 15, ()),
     ("kv_cache_and_serving_api", 15, ()),
     ("hardware_parity_and_regression", 10, ()),
 )

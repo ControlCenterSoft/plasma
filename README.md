@@ -36,4 +36,6 @@ device-copy adapter; no CUDA adapter or full LLM inference path exists yet.
 
 Run `python -m benchmarks.progress` for the current, test-gated milestone
 percentage and its exact criteria. This is a planning metric, not a claim that
-the product is ready to run real models. See [progress and next gates](docs/PROGRESS.md).
+the product is ready to run real models. [Task-aware prefetch](docs/TASK_PLACEMENT.md)
+chooses GPU preferences across multiple model workloads; see also
+[progress and next gates](docs/PROGRESS.md).
