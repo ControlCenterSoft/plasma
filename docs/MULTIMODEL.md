@@ -28,7 +28,8 @@ This example shows the interface; replace placeholder digests and `use_bytes`
 with real values and a caller implementation. A device adapter must implement
 `upload(data) -> handle` and `free(handle)`. `upload` must return only after
 the device transfer has completed and must clean up any partially created
-handle if it fails. Access handles only within a lease.
+handle if it fails. `free` must release a handle without raising. Access
+handles only within a lease.
 
 The host reads and an injected device adapter perform real operations. The
 unit tests use a fake adapter, so GPU allocation, DMA, CUDA kernels, tensor
