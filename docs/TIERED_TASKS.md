@@ -23,12 +23,22 @@ work. A second test synchronizes two file reads to confirm they overlap when
 RAM can hold both transfer buffers. A third tests a three-model hybrid with
 two blocks on the simulated device and one in RAM.
 
+New admissions now wait while a tiered request completes its staging phases
+and pins all required blocks. The admission lock is released before model
+use, so unrelated requests can continue with free RAM or GPU capacity.
+The lock does not cancel earlier in-flight reservations. Set
+`wait_timeout` on `use_tiered_tasks` to wait for active leases to release
+capacity, then retry the verified placement. The default `0.0` retains
+immediate failure. A positive timeout expires with `TimeoutError`; corrupted
+files and device failures are never retried as capacity problems. Waiting
+does not guarantee FIFO fairness or promise that a released device will fit
+the next request.
+
 This is **logical budget accounting with a simulated adapter**, not proof of
 real VRAM usage. The optional real CUDA transfer adapter is synchronous and
 has not yet been run on the target GPU. There is no GPU inference kernel to
-consume device-only weights. Concurrent unrelated requests can occupy
-capacity during a staged tiered request and cause it to fail; atomic
-cross-request admission and chunked transfers are still open work. The CPU
-reference requires RAM bytes and therefore uses the original `use_tasks`
-mode. A 15-point measured device backend milestone and the 15-point real
-two-model inference milestone remain unpassed.
+consume device-only weights. FIFO scheduling, cancellation and chunked
+transfers are open work. The CPU reference requires RAM bytes
+and therefore uses the original `use_tasks` mode. A 15-point measured device
+backend milestone and the 15-point real two-model inference milestone remain
+unpassed.

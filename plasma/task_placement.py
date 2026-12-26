@@ -233,46 +233,79 @@ def use_tasks(pool: ModelPool, tasks: list[Task], timeout: float | None = None):
 
 
 @contextmanager
-def use_tiered_tasks(pool: ModelPool, tasks: list[Task]):
-    """Keep several models in exclusive RAM/GPU tiers through a request.
+def _stage_tiered_plan(pool: ModelPool, plan: TieredPlan):
+    leases = ExitStack()
+    # Close a partially staged batch while admission is still held. Its own
+    # pin releases must not wake the request's capacity-wait retry loop.
+    with pool.admission():
+        try:
+            group: list[ModelBlock] = []
+            group_bytes = 0
+            for block in plan.gpu_only:
+                if group and group_bytes + block.size > pool.ledger.capacity["ram"]:
+                    leases.enter_context(pool.stage_device_only_many(tuple(group)))
+                    group, group_bytes = [], 0
+                group.append(block)
+                group_bytes += block.size
+            if group:
+                leases.enter_context(pool.stage_device_only_many(tuple(group)))
+            futures = leases.enter_context(pool.stage_many_pinned(plan.ram_only))
+            failure = None
+            for future in futures:
+                try:
+                    future.result()
+                except BaseException as error:
+                    if failure is None:
+                        failure = error
+            if failure is not None:
+                raise failure
+            blocks = {(block.model, block.name): leases.enter_context(
+                pool.lease(block.model, block.name))
+                for block in (*plan.gpu_only, *plan.ram_only)}
+            actual = tuple(sorted(key for key, resident in blocks.items()
+                                  if resident.device_handle is not None))
+            host = tuple(sorted(key for key, resident in blocks.items()
+                                if resident.device_handle is None))
+            session = TaskSession(StagingResult(tuple(sorted(
+                (block.model, block.name) for block in plan.gpu_only)), actual, host),
+                                  blocks)
+        except BaseException:
+            leases.close()
+            raise
+    try:
+        yield session
+    finally:
+        leases.close()
 
-    GPU-only blocks are verified and uploaded one by one when RAM cannot
-    hold the full batch. All GPU handles remain pinned while RAM-only blocks
-    load in parallel. GPU-only residents expose a handle and no host bytes;
-    callers need a separate device compute backend to consume that handle.
+
+@contextmanager
+def use_tiered_tasks(pool: ModelPool, tasks: list[Task],
+                     wait_timeout: float = 0.0):
+    """Keep a tiered multi-model request resident, optionally waiting for room.
+
+    The wait applies only to admission failures caused by busy resources;
+    malformed metadata, read failures and device errors still fail promptly.
+    GPU-only blocks expose handles without host bytes. A separate device
+    execution backend is required to consume those handles.
     """
+    if not isfinite(wait_timeout) or wait_timeout < 0:
+        raise ValueError("invalid tiered admission timeout")
     plan = plan_tiered_tasks(tasks, pool.ledger.capacity["ram"],
                              pool.ledger.capacity["gpu"])
     if plan.gpu_only and pool._device is None:
         raise RuntimeError("device adapter required for tiered placement")
-    with ExitStack() as leases:
-        group: list[ModelBlock] = []
-        group_bytes = 0
-        for block in plan.gpu_only:
-            if group and group_bytes + block.size > pool.ledger.capacity["ram"]:
-                leases.enter_context(pool.stage_device_only_many(tuple(group)))
-                group, group_bytes = [], 0
-            group.append(block)
-            group_bytes += block.size
-        if group:
-            leases.enter_context(pool.stage_device_only_many(tuple(group)))
-        futures = leases.enter_context(pool.stage_many_pinned(plan.ram_only))
-        failure = None
-        for future in futures:
-            try:
-                future.result()
-            except BaseException as error:
-                if failure is None:
-                    failure = error
-        if failure is not None:
-            raise failure
-        blocks = {(block.model, block.name): leases.enter_context(
-            pool.lease(block.model, block.name))
-            for block in (*plan.gpu_only, *plan.ram_only)}
-        actual = tuple(sorted(key for key, resident in blocks.items()
-                              if resident.device_handle is not None))
-        host = tuple(sorted(key for key, resident in blocks.items()
-                            if resident.device_handle is None))
-        yield TaskSession(StagingResult(tuple(sorted(
-            (block.model, block.name) for block in plan.gpu_only)), actual, host),
-                          blocks)
+    deadline = monotonic() + wait_timeout
+    while True:
+        epoch = pool.capacity_epoch()
+        admitted = False
+        try:
+            with _stage_tiered_plan(pool, plan) as session:
+                admitted = True
+                yield session
+            return
+        except BufferError as error:
+            if admitted or wait_timeout == 0:
+                raise
+            remaining = deadline - monotonic()
+            if remaining <= 0 or not pool.wait_for_capacity_change(epoch, remaining):
+                raise TimeoutError("tiered admission timed out") from error

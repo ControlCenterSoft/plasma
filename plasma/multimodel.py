@@ -10,7 +10,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 import hmac
-from threading import Event, RLock
+from threading import Condition, Event, RLock, local
 from typing import Protocol
 
 from .residency import ResidencyLedger
@@ -65,8 +65,49 @@ class ModelPool:
         self._loader = StorageLoader(workers, ram_bytes if ram_bytes > 0 else 1)
         self._workers = ThreadPoolExecutor(max_workers=workers)
         self._entries: OrderedDict[tuple[str, str], _Entry] = OrderedDict()
+        # Serialize new admissions while a tiered request performs several
+        # staging phases. Workers only need _lock, so I/O can finish while
+        # the admission lock is held by the coordinating thread.
+        self._admission = RLock()
+        self._admission_state = local()
         self._lock = RLock()
+        self._capacity_change = Condition()
+        self._capacity_epoch = 0
         self._closed = False
+
+    @contextmanager
+    def admission(self):
+        """Keep other new admissions out of a multi-phase staging operation.
+
+        Hold only while preparing and leasing blocks, never while a caller
+        performs inference. Existing in-flight reservations remain valid.
+        """
+        with self._admission:
+            self._admission_state.depth = getattr(self._admission_state, "depth", 0) + 1
+            try:
+                yield
+            finally:
+                self._admission_state.depth -= 1
+
+    def capacity_epoch(self) -> int:
+        with self._capacity_change:
+            return self._capacity_epoch
+
+    def wait_for_capacity_change(self, epoch: int, timeout: float | None) -> bool:
+        """Wake after a lease/release changes capacity, or on timeout."""
+        with self._capacity_change:
+            return self._capacity_change.wait_for(
+                lambda: self._capacity_epoch != epoch, timeout=timeout)
+
+    def _signal_capacity_change(self) -> None:
+        # A failed tiered attempt may release its own short-lived pins.
+        # That must not wake its own retry loop before another request frees
+        # capacity. The outer request lease signals after admission exits.
+        if getattr(self._admission_state, "depth", 0):
+            return
+        with self._capacity_change:
+            self._capacity_epoch += 1
+            self._capacity_change.notify_all()
 
     @staticmethod
     def _validate(block: ModelBlock) -> None:
@@ -128,7 +169,7 @@ class ModelPool:
         """
         self._validate(block)
         key = self._key(block)
-        with self._lock:
+        with self._admission, self._lock:
             if self._closed:
                 raise RuntimeError("pool is closed")
             if key in self._entries:
@@ -172,7 +213,7 @@ class ModelPool:
         for block in blocks:
             self._validate(block)
         pinned: list[tuple[str, str]] = []
-        with self._lock:
+        with self._admission, self._lock:
             if self._closed:
                 raise RuntimeError("pool is closed")
             new_bytes = 0
@@ -227,6 +268,7 @@ class ModelPool:
                     if entry is not None:
                         entry.pins -= 1
                 self.ledger.check()
+            self._signal_capacity_change()
 
     def _load(self, block: ModelBlock, gpu: bool, ready: Event) -> tuple[str, str]:
         ready.wait()
@@ -261,6 +303,7 @@ class ModelPool:
                     if allocation is not None:
                         (self.ledger.cancel if allocation.state == "reserved" else self.ledger.evict)(ledger_key)
                 self._entries.pop(key, None)
+            self._signal_capacity_change()
             raise
 
     @contextmanager
@@ -325,10 +368,11 @@ class ModelPool:
         finally:
             with self._lock:
                 entry.pins -= 1
+            self._signal_capacity_change()
 
     def promote(self, model: str, name: str) -> bool:
         """Copy a ready host block to the device when capacity is available."""
-        with self._lock:
+        with self._admission, self._lock:
             entry = self._entries[(model, name)]
             if not entry.future.done() or entry.future.exception() is not None:
                 raise RuntimeError("block is not ready")
@@ -353,10 +397,11 @@ class ModelPool:
             return True
 
     def close(self) -> None:
-        with self._lock:
+        with self._admission, self._lock:
             if any(e.pins for e in self._entries.values()):
                 raise RuntimeError("cannot close while a model is leased")
             self._closed = True
+        self._signal_capacity_change()
         self._workers.shutdown(wait=True)
         self._loader.close()
         with self._lock:

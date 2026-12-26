@@ -45,6 +45,10 @@ An optional tiered request path can release a verified GPU block's host copy,
 so two models can fit across RAM and VRAM even when their combined blocks do
 not fit RAM alone. The tiered path has only used a simulated device in tests;
 GPU handles still require a future inference backend to perform arithmetic.
+New admissions pause until all phases of a tiered batch are pinned, then
+continue alongside its active request when memory is available.
+Tiered requests may also wait for a busy model to release capacity using a
+bounded timeout; permanent errors still fail promptly.
 
 Run `python -m benchmarks.progress` for the current, test-gated milestone
 percentage and its exact criteria. This is a planning metric, not a claim that

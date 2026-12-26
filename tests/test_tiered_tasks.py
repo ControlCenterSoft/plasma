@@ -2,7 +2,9 @@ import hashlib
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from time import monotonic
 
 from plasma.multimodel import ModelBlock, ModelPool
 from plasma.task_placement import (Demand, Task, plan_tiered_tasks,
@@ -96,6 +98,122 @@ class TieredTaskTests(unittest.TestCase):
                 self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
                                  (0, 12))
 
+    def test_unrelated_admission_waits_for_all_tiered_phases(self):
+        a, b, c = (self.block(name) for name in ("a", "b", "c"))
+        second_loading = threading.Event()
+        continue_loading = threading.Event()
+        batch_ready = threading.Event()
+        finish_batch = threading.Event()
+        other_started = threading.Event()
+        other_admitted = threading.Event()
+        with ModelPool(4, 8, Device(), workers=2) as pool:
+            original = pool._loader._read
+
+            def paused_read(block):
+                if block.path == b.path:
+                    second_loading.set()
+                    if not continue_loading.wait(3):
+                        raise TimeoutError("test did not release second read")
+                return original(block)
+
+            pool._loader._read = paused_read
+
+            def first_request():
+                with use_tiered_tasks(pool, self.tasks(a, b)) as session:
+                    batch_ready.set()
+                    if not finish_batch.wait(3):
+                        raise TimeoutError("test did not release first request")
+                    return session.placement.actual_gpu
+
+            def other_request():
+                other_started.set()
+                future = pool.stage(c)
+                other_admitted.set()
+                return future.result(timeout=3)
+
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                first = workers.submit(first_request)
+                try:
+                    self.assertTrue(second_loading.wait(3))
+                    second = workers.submit(other_request)
+                    self.assertTrue(other_started.wait(3))
+                    self.assertFalse(other_admitted.wait(0.15))
+                    continue_loading.set()
+                    self.assertTrue(batch_ready.wait(3))
+                    self.assertEqual(second.result(timeout=3), ("c", "weights"))
+                    with pool.lease("c", "weights") as resident:
+                        self.assertEqual((resident.data, resident.device_handle),
+                                         (b"c___", None))
+                    self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
+                                     (4, 8))
+                finally:
+                    continue_loading.set()
+                    finish_batch.set()
+                self.assertEqual(first.result(timeout=3),
+                                 (("a", "weights"), ("b", "weights")))
+
+    def test_busy_tiered_request_waits_then_retries_after_release(self):
+        a, b, c, d = (self.block(name) for name in ("a", "b", "c", "d"))
+        first_ready = threading.Event()
+        release_first = threading.Event()
+        second_started = threading.Event()
+        second_ready = threading.Event()
+
+        with ModelPool(4, 8, Device()) as pool:
+            def first_request():
+                with use_tiered_tasks(pool, self.tasks(a, b)):
+                    first_ready.set()
+                    if not release_first.wait(3):
+                        raise TimeoutError("test did not release first request")
+
+            def second_request():
+                second_started.set()
+                with use_tiered_tasks(pool, self.tasks(c, d), wait_timeout=2) as session:
+                    second_ready.set()
+                    return session.placement.actual_gpu
+
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                first = workers.submit(first_request)
+                try:
+                    self.assertTrue(first_ready.wait(3))
+                    second = workers.submit(second_request)
+                    self.assertTrue(second_started.wait(3))
+                    self.assertFalse(second_ready.wait(0.1))
+                    release_first.set()
+                    self.assertEqual(second.result(timeout=3),
+                                     (("c", "weights"), ("d", "weights")))
+                    self.assertTrue(second_ready.is_set())
+                finally:
+                    release_first.set()
+                first.result(timeout=3)
+            pool.ledger.check()
+
+    def test_busy_tiered_request_times_out_without_leaking_pins(self):
+        a, b, c = (self.block(name) for name in ("a", "b", "c"))
+        with ModelPool(4, 8, Device()) as pool:
+            with use_tiered_tasks(pool, self.tasks(a, b)):
+                with self.assertRaisesRegex(TimeoutError, "admission timed out"):
+                    with use_tiered_tasks(pool, self.tasks(c), wait_timeout=0.05):
+                        self.fail("busy GPU was accepted")
+                self.assertTrue(all(entry.pins == 0
+                                    for key, entry in pool._entries.items()
+                                    if key == ("c", "weights")))
+            pool.ledger.check()
+
+    def test_later_group_failure_waits_for_external_release(self):
+        a, c, d = (self.block(name) for name in ("a", "c", "d"))
+        with ModelPool(4, 8, Device()) as pool:
+            with use_tiered_tasks(pool, self.tasks(a)):
+                started = monotonic()
+                with self.assertRaisesRegex(TimeoutError, "admission timed out"):
+                    with use_tiered_tasks(pool, self.tasks(c, d),
+                                          wait_timeout=0.07):
+                        self.fail("second device group displaced a pinned model")
+                self.assertGreaterEqual(monotonic() - started, 0.06)
+                pool.ledger.check()
+            with use_tiered_tasks(pool, self.tasks(c, d)) as session:
+                self.assertEqual(len(session.placement.actual_gpu), 2)
+
     def test_existing_ram_lease_cannot_be_discarded(self):
         a = self.block("a")
         with ModelPool(4, 4, Device()) as pool:
@@ -120,12 +238,14 @@ class TieredTaskTests(unittest.TestCase):
                     self.fail("failed upload was exposed")
             self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
                              (0, 0))
+            pool.stage(a, prefer_gpu=False).result(timeout=3)
         with ModelPool(4, 4, Device()) as pool:
             with self.assertRaisesRegex(ValueError, "integrity"):
                 with use_tiered_tasks(pool, self.tasks(bad)):
                     self.fail("corrupt block was exposed")
             self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
                              (0, 0))
+            pool.stage(a, prefer_gpu=False).result(timeout=3)
 
     def test_host_required_api_rejects_gpu_only_and_limits_are_explicit(self):
         a, b = self.block("a"), self.block("b")
