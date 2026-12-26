@@ -36,6 +36,8 @@ The free-memory probe is a momentary estimate; the recorded successful
 allocation does not prove that future allocations will succeed. Re-run
 `python -m benchmarks.progress --hardware` on the intended device to count
 the five points for a new checkout. Without `--hardware`, the report remains
-at 30% by design. GitHub Actions did not execute any steps for this commit
-because of an account-level billing block. The subsequent push and PR runs
+at 30% by design. GitHub Actions did not execute any steps for this commit.
+An earlier run reported an account-level billing lock; public standard-runner
+minutes are free (see [CI incident](CI_INCIDENT.md)). The subsequent push and
+PR runs
 `51998404138` and `51998408133` also failed before any job step.

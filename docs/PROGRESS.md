@@ -59,7 +59,8 @@ readiness. Production readiness is **no** until the real-model gates pass.
 
 For each new gate, add its implementation, relevant acceptance tests and
 test patterns to `benchmarks/progress.py` together. The CI workflow is
-configured to run the report after the full test suite. GitHub currently
-refuses to start jobs because the repository account is locked by a billing
-issue (see `CI_INCIDENT.md`), so the reported 30% / hardware-conditional 35%
+configured to run the report after the full test suite. GitHub reported an
+account-level billing lock for an earlier run despite this public repository's
+free standard-runner usage (see `CI_INCIDENT.md`). Later runs still failed
+before any step. The reported 30% / hardware-conditional 35%
 are verified outside CI but not yet CI verified.
