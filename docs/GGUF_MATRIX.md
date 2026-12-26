@@ -1,13 +1,14 @@
 # Bounded GGUF numerical reference
 
 `plasma.gguf_matrix.matrix_from_index` selects one verified, two-dimensional
-F32, F16 or Q4_0 tensor from the independent GGUF v3 index. The shape uses
-GGUF's first dimension as columns and second as rows. At most 4096 elements
-are accepted. For Q4_0 each row must contain whole groups of 32 values; each
-18-byte group holds a two-byte half-precision scale and 16 bytes of packed
-nibbles. The lower nibble addresses the first 16 columns of its group and the
-upper nibble addresses the next 16. The reference checks finite input,
-scales, weights and output.
+F32, F16, Q4_0 or Q8_0 tensor from the independent GGUF v3 index.
+`matrix_rows_from_index` selects whole rows of a larger tensor without hashing
+or staging the other rows. The shape uses GGUF's first dimension as columns
+and second as rows. At most 4096 evaluated elements are accepted. Quantized
+rows must contain whole groups of 32 values. Each Q4_0 group has an F16 scale
+and 16 bytes of packed nibbles; the lower and upper nibbles address successive
+16-column halves. Each Q8_0 group has an F16 scale and 32 signed bytes. The
+reference checks finite input, scales, weights and output.
 The public [GGUF format specification](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md)
 defines the type code; the implementation and test values here are original.
 
@@ -18,8 +19,17 @@ A GPU-only handle cannot be evaluated by this CPU reference. A transfer to
 VRAM is not a GPU calculation.
 
 `tests/test_gguf_matrix.py` uses two independent synthetic GGUF files and
-manually determined numerical results, plus malformed data and row-boundary
-cases. This validates only a small numerical format path. It does not read
-the target IQ4_XS encoding, implement attention or KV state, tokenize a real
-checkpoint, or generate a language-model token. The full model-reader gate
-remains open until a real checkpoint matches an independent oracle.
+manually determined numerical results, plus malformed data, row selection
+and row-boundary cases. For available checkpoints, run a read-only probe with
+two distinct local files and supported 2D tensor names:
+
+```sh
+python -m benchmarks.real_gguf_rows /path/first.gguf first.weight /path/second.gguf second.weight --hardware
+```
+
+The probe stages one selected row from each file, compares each CPU result
+with an independent first-coefficient calculation, and optionally checks both
+VRAM copies byte for byte. It does not read the target IQ4_XS encoding,
+implement attention or KV state, tokenize a real checkpoint, or generate a
+language-model token. The full model-reader gate remains open until real
+checkpoint decoding matches an independent full-model oracle.

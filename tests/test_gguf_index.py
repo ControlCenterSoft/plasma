@@ -209,6 +209,21 @@ class GGUFIndexTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "integrity"):
                 pool.stage(block).result()
 
+    def test_selected_row_digest_rejects_tamper_with_original_timestamp(self):
+        path = self.write("same-time-row.gguf", fixture(self.matrices()))
+        index = read_gguf_index(path)
+        block = index.block_rows("a", "gate", 1, 1)
+        self.assertEqual((block.offset, block.size),
+                         (index.tensors[0].offset + 8, 8))
+        before = path.stat()
+        with open(path, "r+b") as stream:
+            stream.seek(block.offset)
+            stream.write(b"ABCD")
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        with ModelPool(block.size, 0) as pool:
+            with self.assertRaisesRegex(ValueError, "integrity"):
+                pool.stage(block).result()
+
     def test_invalid_headers_and_tensor_offsets_are_rejected(self):
         valid = fixture(self.matrices())
         for label, payload in (("version", fixture(self.matrices(), version=2)),

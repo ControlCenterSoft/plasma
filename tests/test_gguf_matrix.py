@@ -6,7 +6,7 @@ from pathlib import Path
 from struct import pack
 
 from plasma.gguf_index import read_gguf_index
-from plasma.gguf_matrix import matrix_from_index
+from plasma.gguf_matrix import matrix_from_index, matrix_rows_from_index
 from plasma.multimodel import ModelPool, Resident
 from plasma.task_placement import Demand, Task, use_tasks
 
@@ -125,6 +125,55 @@ class GGUFMatrixTests(unittest.TestCase):
         self.assertFalse(index.tensors[0].exact_payload_size)
         with self.assertRaisesRegex(ValueError, "unsupported"):
             matrix_from_index(index, "unknown", "q")
+
+    def test_selected_real_size_rows_from_two_formats_share_one_pool(self):
+        # A large Q8_0 tensor need not be hashed or staged in its entirety.
+        q8_rows = [pack("<e", 1.0) + bytes(32) for _ in range(129)]
+        q8_rows[-1] = pack("<e", 0.5) + bytes([255, 2] + [0] * 30)
+        q8 = read_gguf_index(self.write("q8.gguf", [
+            ("weights", (32, 129), 8, b"".join(q8_rows))]))
+        f32 = read_gguf_index(self.write("float-rows.gguf", [
+            ("weights", (32, 2), 0,
+             pack("<" + "f" * 64, *([0.0] * 32 + [1.0, -1.0] + [0.0] * 30)))]))
+        with self.assertRaisesRegex(ValueError, "exceeds bound"):
+            matrix_from_index(q8, "chat", "weights")
+        matrices = (matrix_rows_from_index(q8, "chat", "weights", 128, 1),
+                    matrix_rows_from_index(f32, "code", "weights", 1, 1))
+        self.assertEqual([matrix.block.size for matrix in matrices], [34, 128])
+        self.assertEqual(matrices[0].block.offset,
+                         q8.tensors[0].offset + 128 * 34)
+        tasks = [Task(matrix.block.model, matrix.block.model,
+                      (Demand(matrix.block, 1.0),)) for matrix in matrices]
+        vector = (2.0, 3.0) + (0.0,) * 30
+        with ModelPool(162, 0) as pool, use_tasks(pool, tasks) as session:
+            results = tuple(matrix.matvec(session.blocks[
+                (matrix.block.model, matrix.block.name)], vector)
+                for matrix in matrices)
+            self.assertEqual(results, ((2.0,), (-1.0,)))
+            self.assertEqual(pool.ledger.used("ram"), 162)
+
+    def test_q8_rows_reject_incomplete_blocks_out_of_range_and_bad_scale(self):
+        invalid = self.write("short-q8.gguf", [
+            ("q", (32, 1), 8, b"x" * 33)])
+        invalid.write_bytes(invalid.read_bytes()[:-31])
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            read_gguf_index(invalid)
+        index = read_gguf_index(self.write("nan-q8.gguf", [
+            ("q", (32, 1), 8, pack("<e", float("nan")) + bytes(32))]))
+        for start, count in ((-1, 1), (0, 0), (1, 1), (0, 2)):
+            with self.subTest(start=start, count=count), self.assertRaisesRegex(
+                    ValueError, "outside tensor"):
+                matrix_rows_from_index(index, "model", "q", start, count)
+        matrix = matrix_rows_from_index(index, "model", "q", 0, 1)
+        with ModelPool(34, 0) as pool:
+            pool.stage(matrix.block, prefer_gpu=False).result()
+            with pool.lease("model", matrix.block.name) as resident:
+                with self.assertRaisesRegex(ValueError, "nonfinite"):
+                    matrix.matvec(resident, (1.0,) * 32)
+        unknown = read_gguf_index(self.write("unknown-row.gguf", [
+            ("q", (32, 1), 23, b"opaque")]))
+        with self.assertRaisesRegex(ValueError, "unsupported"):
+            matrix_rows_from_index(unknown, "model", "q", 0, 1)
 
 
 if __name__ == "__main__":

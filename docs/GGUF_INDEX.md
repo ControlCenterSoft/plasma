@@ -28,9 +28,12 @@ The inventory can feed the narrowly supported original
 [`gpt2`/`qwen2` byte-level BPE path](TOKENIZER.md); other tokenizer variants
 remain unsupported.
 
-F32, F16 and Q4_0 tensor payload sizes are exact. A bounded CPU reference
-can evaluate 2D F32, F16 and Q4_0 matrices directly from verified host bytes
-without expanding the complete quantized tensor; see
+F32, F16, Q4_0 and Q8_0 tensor payload sizes are exact. For these encodings,
+`index.block_rows(model, tensor_name, first_row, row_count)` hashes only the
+selected whole 2D rows, up to 64 MiB per selection; it rejects unaligned
+quantized rows. This avoids reading an entire large weight tensor just to
+evaluate one row. A bounded CPU reference can evaluate those rows directly
+from verified host bytes without expanding the complete quantized tensor; see
 [GGUF numerical reference](GGUF_MATRIX.md). Other tensor encodings, including
 IQ4_XS, are indexed as opaque spans up to the next aligned tensor or file end.
 An opaque span may include alignment padding. Plasma can stage these bytes,
@@ -43,7 +46,7 @@ directory bounds and mutation detection, inspects separate vocabulary
 inventories in two files, and connects two indexed FP32 files to the shared
 pool and the small CPU reference. These tests are not a
 substitute for acceptance against a real model file and an independent
-expected output. The GGUF directory and Q4_0 numerical checks are visible as
+expected output. The GGUF directory and bounded numerical checks are visible as
 unscored lines in
 `python -m benchmarks.progress`; the 15-point full reader and tokenizer
 milestone remains open.

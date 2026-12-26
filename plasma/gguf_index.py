@@ -29,7 +29,8 @@ _I32 = Struct("<i")
 _F32 = Struct("<f")
 _VALUE_BYTES = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4,
                 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
-_EXACT_TENSOR_BLOCKS = {0: (1, 4), 1: (1, 2), 2: (32, 18)}
+_EXACT_TENSOR_BLOCKS = {0: (1, 4), 1: (1, 2), 2: (32, 18), 8: (32, 34)}
+MAX_ROW_SLICE_BYTES = 64 * 1024 * 1024
 _TOKENIZER_ARRAYS = {"tokens": 8, "merges": 8, "added_tokens": 8, "scores": 6,
                      "token_type": 5}
 _TOKENIZER_STRINGS = {"model", "pre"}
@@ -151,12 +152,44 @@ class GGUFIndex:
         tensor = next((item for item in self.tensors if item.name == tensor_name), None)
         if tensor is None or not model:
             raise ValueError("unknown tensor or empty model name")
+        return self._verified_block(model, tensor.name, tensor.offset, tensor.size)
+
+    def block_rows(self, model: str, tensor_name: str,
+                   first_row: int, row_count: int) -> ModelBlock:
+        """Hash only whole rows of a known 2D encoding, at most 64 MiB.
+
+        The selected bytes are independently verified on staging. Unknown
+        quantization layouts cannot be divided into addressable rows.
+        """
+        tensor = next((item for item in self.tensors if item.name == tensor_name), None)
+        if tensor is None or not model or len(tensor.dimensions) != 2 or not tensor.exact_payload_size:
+            raise ValueError("unsupported GGUF row selection")
+        if (type(first_row) is not int or type(row_count) is not int
+                or first_row < 0 or row_count <= 0
+                or first_row + row_count > tensor.dimensions[1]):
+            raise ValueError("GGUF row selection outside tensor")
+        elements, width = _EXACT_TENSOR_BLOCKS[tensor.type_code]
+        columns = tensor.dimensions[0]
+        if columns % elements:
+            raise ValueError("GGUF row is not block aligned")
+        stride = columns // elements * width
+        size = row_count * stride
+        if size > MAX_ROW_SLICE_BYTES:
+            raise ValueError("GGUF row selection exceeds bound")
+        offset = tensor.offset + first_row * stride
+        if offset + size > tensor.offset + tensor.size:
+            raise ValueError("GGUF row selection exceeds payload")
+        name = f"{tensor.name}@rows[{first_row}:{first_row + row_count}]"
+        return self._verified_block(model, name, offset, size)
+
+    def _verified_block(self, model: str, name: str,
+                        offset: int, size: int) -> ModelBlock:
         digest = sha256()
         with open(self.path, "rb") as stream:
             if _signature(stream) != self._signature:
                 raise RuntimeError("GGUF file changed after indexing")
-            stream.seek(tensor.offset)
-            remaining = tensor.size
+            stream.seek(offset)
+            remaining = size
             while remaining:
                 chunk = stream.read(min(remaining, 1024 * 1024))
                 if not chunk:
@@ -165,8 +198,8 @@ class GGUFIndex:
                 remaining -= len(chunk)
             if _signature(stream) != self._signature:
                 raise RuntimeError("GGUF file changed during hashing")
-        return ModelBlock(model, tensor.name, self.path, tensor.offset,
-                          tensor.size, digest.hexdigest())
+        return ModelBlock(model, name, self.path, offset,
+                          size, digest.hexdigest())
 
     def tokenizer_inventory(self) -> TokenizerInventory:
         """Read bounded embedded vocabulary metadata from the indexed file.

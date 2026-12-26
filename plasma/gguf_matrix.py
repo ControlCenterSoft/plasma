@@ -29,7 +29,7 @@ class GGUFMatrix:
                 or self.rows <= 0 or self.cols <= 0
                 or self.rows * self.cols > MAX_MATRIX_ELEMENTS):
             raise ValueError("invalid bounded GGUF matrix shape")
-        geometry = {0: (1, 4), 1: (1, 2), 2: (32, 18)}.get(self.type_code)
+        geometry = {0: (1, 4), 1: (1, 2), 2: (32, 18), 8: (32, 34)}.get(self.type_code)
         if geometry is None:
             raise ValueError("unsupported GGUF matrix type")
         elements, width = geometry
@@ -37,7 +37,7 @@ class GGUFMatrix:
             raise ValueError("invalid GGUF matrix block layout")
 
     def matvec(self, resident: Resident, vector: tuple[float, ...]) -> tuple[float, ...]:
-        """Evaluate one F32, F16 or Q4_0 matrix against a finite vector."""
+        """Evaluate one F32, F16, Q4_0 or Q8_0 matrix against a finite vector."""
         if (len(vector) != self.cols or
                 any(not isfinite(value) for value in vector)):
             raise ValueError("invalid matrix input")
@@ -77,6 +77,22 @@ class GGUFMatrix:
                 if not isfinite(result):
                     raise ValueError("nonfinite GGUF output")
                 output.append(result)
+        elif self.type_code == 8:
+            blocks_per_row = self.cols // 32
+            for row in range(self.rows):
+                result = 0.0
+                for block in range(blocks_per_row):
+                    position = (row * blocks_per_row + block) * 34
+                    scale = unpack_from("<e", data, position)[0]
+                    if not isfinite(scale):
+                        raise ValueError("nonfinite GGUF quantization scale")
+                    for lane in range(32):
+                        quant = data[position + 2 + lane]
+                        signed = quant if quant < 128 else quant - 256
+                        result += scale * signed * vector[block * 32 + lane]
+                if not isfinite(result):
+                    raise ValueError("nonfinite GGUF output")
+                output.append(result)
         else:
             raise ValueError("unsupported GGUF matrix type")
         return tuple(output)
@@ -85,13 +101,28 @@ class GGUFMatrix:
 def matrix_from_index(index: GGUFIndex, model: str, tensor_name: str) -> GGUFMatrix:
     """Select a small 2D tensor; index.block hashes its exact file payload."""
     tensor = next((item for item in index.tensors if item.name == tensor_name), None)
-    if tensor is None or tensor.type_code not in (0, 1, 2):
+    if tensor is None or tensor.type_code not in (0, 1, 2, 8):
         raise ValueError("unsupported GGUF matrix tensor")
     if len(tensor.dimensions) != 2 or not tensor.exact_payload_size:
         raise ValueError("GGUF matrix requires exact 2D payload")
     cols, rows = tensor.dimensions
     if rows * cols > MAX_MATRIX_ELEMENTS:
         raise ValueError("GGUF CPU reference matrix exceeds bound")
-    if tensor.type_code == 2 and cols % 32:
-        raise ValueError("Q4_0 row is not block aligned")
+    if tensor.type_code in (2, 8) and cols % 32:
+        raise ValueError("quantized row is not block aligned")
     return GGUFMatrix(index.block(model, tensor_name), rows, cols, tensor.type_code)
+
+
+def matrix_rows_from_index(index: GGUFIndex, model: str, tensor_name: str,
+                           first_row: int, row_count: int) -> GGUFMatrix:
+    """Evaluate selected rows of a large tensor without staging it all."""
+    tensor = next((item for item in index.tensors if item.name == tensor_name), None)
+    if tensor is None or tensor.type_code not in (0, 1, 2, 8):
+        raise ValueError("unsupported GGUF matrix tensor")
+    if len(tensor.dimensions) != 2 or not tensor.exact_payload_size:
+        raise ValueError("GGUF matrix requires exact 2D payload")
+    cols = tensor.dimensions[0]
+    if (type(row_count) is not int or row_count > MAX_MATRIX_ELEMENTS // cols):
+        raise ValueError("GGUF CPU reference matrix exceeds bound")
+    return GGUFMatrix(index.block_rows(model, tensor_name, first_row, row_count),
+                      row_count, cols, tensor.type_code)

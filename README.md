@@ -43,10 +43,11 @@ integrity-check selected tensors, including opaque quantized spans, and read
 bounded tokenizer metadata for two files. A separate original byte-level BPE
 path encodes and decodes synthetic `gpt2`/`qwen2` vocabularies. It has not
 matched a real model's tokenizer or decoded a real model.
-A bounded CPU reference now evaluates selected F32, F16 and Q4_0 GGUF matrices
-from verified host bytes, including independent results from two small test
-files. The target IQ4_XS encoding, complete model execution and real-token
-generation remain open work.
+A bounded CPU reference evaluates selected F32, F16, Q4_0 and Q8_0 GGUF
+matrices from verified host bytes. Whole-row selection can read only a small
+slice of a large tensor and hold rows from two different checkpoints in the
+shared pool. The target IQ4_XS encoding, complete model execution and
+real-token generation remain open work.
 An optional tiered request path can release a verified GPU block's host copy,
 so two models can fit across RAM and VRAM even when their combined blocks do
 not fit RAM alone. A synthetic two-block chunked transfer passed on the GPU;
@@ -72,6 +73,9 @@ The [two-model CPU reference](docs/REFERENCE_BATCH.md) describes the
 end-to-end file, placement and arithmetic check and its limits.
 See [GGUF index limits](docs/GGUF_INDEX.md) for the file-format subset.
 See [GGUF numerical reference](docs/GGUF_MATRIX.md) for the supported matrix types.
+The optional `python -m benchmarks.real_gguf_rows` command verifies two
+selected rows from separate local GGUF files, with GPU transfer/readback when
+`--hardware` is supplied. It does not perform language-model inference.
 See [tokenizer limits](docs/TOKENIZER.md) for the tested text path.
 See [exclusive tier placement](docs/TIERED_TASKS.md) for memory limits.
 See [chunked transfer limits](docs/CHUNKED_DEVICE.md) for the upload path.
