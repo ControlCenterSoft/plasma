@@ -1,0 +1,138 @@
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+
+from plasma.multimodel import ModelBlock, ModelPool
+from plasma.task_placement import (Demand, Task, plan_tiered_tasks,
+                                   use_tiered_tasks)
+
+
+class ChunkDevice:
+    def __init__(self):
+        self.live = {}
+        self.writes = []
+        self.fail_on_write = None
+        self.on_write = None
+
+    def allocate(self, size):
+        handle = object()
+        self.live[handle] = bytearray(size)
+        return handle
+
+    def write_chunk(self, handle, offset, data):
+        if self.fail_on_write == len(self.writes) + 1:
+            raise OSError("chunk transfer failed")
+        self.live[handle][offset:offset + len(data)] = data
+        self.writes.append((offset, len(data)))
+        if self.on_write:
+            self.on_write()
+
+    def upload(self, data):
+        handle = self.allocate(len(data))
+        self.write_chunk(handle, 0, data)
+        return handle
+
+    def free(self, handle):
+        del self.live[handle]
+
+
+class StreamedTransferTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+
+    def block(self, model, data, digest=None, declared_size=None):
+        path = self.directory / f"{model}.bin"
+        path.write_bytes(data)
+        return ModelBlock(model, "weights", str(path), 0,
+                          declared_size or len(data),
+                          digest or hashlib.sha256(data).hexdigest())
+
+    @staticmethod
+    def tasks(*blocks):
+        return [Task(f"task-{block.model}", block.model, (Demand(block, 1.0),))
+                for block in blocks]
+
+    def test_two_large_blocks_share_gpu_with_one_small_ram_chunk(self):
+        a = self.block("chat", b"abcdefghijkl")
+        b = self.block("code", b"0123456789AB")
+        device = ChunkDevice()
+        peak_ram = 0
+        with ModelPool(4, 24, device) as pool:
+            def measure():
+                nonlocal peak_ram
+                peak_ram = max(peak_ram, pool.ledger.used("ram"))
+
+            device.on_write = measure
+            plan = plan_tiered_tasks(self.tasks(a, b), 4, 24, chunk_bytes=4)
+            self.assertEqual((plan.steady_ram_bytes, plan.gpu_bytes,
+                              plan.transfer_buffer_bytes), (0, 24, 4))
+            with use_tiered_tasks(pool, self.tasks(a, b), chunk_bytes=4) as session:
+                self.assertEqual(peak_ram, 4)
+                self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
+                                 (0, 24))
+                self.assertEqual(bytes(device.live[session.blocks[("chat", "weights")].device_handle]),
+                                 b"abcdefghijkl")
+                self.assertEqual(bytes(device.live[session.blocks[("code", "weights")].device_handle]),
+                                 b"0123456789AB")
+                self.assertTrue(all(resident.data is None
+                                    for resident in session.blocks.values()))
+            with use_tiered_tasks(pool, self.tasks(a, b), chunk_bytes=4) as reused:
+                self.assertEqual(len(reused.placement.actual_gpu), 2)
+                self.assertEqual(len(device.writes), 6)
+            pool.ledger.check()
+        self.assertFalse(device.live)
+
+    def test_oversized_block_must_use_gpu_before_hotter_small_block(self):
+        big = self.block("big", b"abcdefghijkl")
+        small = self.block("small", b"1234")
+        plan = plan_tiered_tasks(self.tasks(big, small), 4, 12, chunk_bytes=4)
+        self.assertEqual((tuple(block.model for block in plan.gpu_only),
+                          tuple(block.model for block in plan.ram_only)),
+                         (("big",), ("small",)))
+        device = ChunkDevice()
+        with ModelPool(4, 12, device) as pool:
+            with use_tiered_tasks(pool, self.tasks(big, small), chunk_bytes=4) as session:
+                self.assertIsNone(session.blocks[("big", "weights")].data)
+                self.assertEqual(session.blocks[("small", "weights")].data, b"1234")
+
+    def test_bad_digest_short_read_and_copy_error_release_all_resources(self):
+        good = self.block("good", b"abcdefghijkl")
+        corrupt = self.block("corrupt", b"abcdefghijkl", digest="0" * 64)
+        truncated = self.block("truncated", b"abc", declared_size=12)
+        for block, expected in ((corrupt, ValueError), (truncated, EOFError)):
+            device = ChunkDevice()
+            with ModelPool(4, 12, device) as pool:
+                with self.assertRaises(expected):
+                    with pool.stage_streamed_device_only(block, 4):
+                        self.fail("unverified GPU bytes were exposed")
+                self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
+                                 (0, 0))
+                self.assertFalse(pool._entries)
+                self.assertFalse(device.live)
+        device = ChunkDevice()
+        device.fail_on_write = 2
+        with ModelPool(4, 12, device) as pool:
+            with self.assertRaisesRegex(OSError, "transfer failed"):
+                with use_tiered_tasks(pool, self.tasks(good), chunk_bytes=4):
+                    self.fail("failed GPU copy was exposed")
+            self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
+                             (0, 0))
+            self.assertFalse(device.live)
+
+    def test_chunk_limits_and_device_capability_are_explicit(self):
+        block = self.block("large", b"abcdefghijkl")
+        with self.assertRaisesRegex(BufferError, "transfer budget"):
+            plan_tiered_tasks(self.tasks(block), 4, 12)
+        with self.assertRaises(ValueError):
+            plan_tiered_tasks(self.tasks(block), 4, 12, chunk_bytes=5)
+        with ModelPool(4, 12, object()) as pool:
+            with self.assertRaisesRegex(RuntimeError, "chunk upload"):
+                with use_tiered_tasks(pool, self.tasks(block), chunk_bytes=4):
+                    self.fail("unsupported adapter was accepted")
+
+
+if __name__ == "__main__":
+    unittest.main()

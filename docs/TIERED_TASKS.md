@@ -7,9 +7,12 @@ blocks stay in RAM. After integrity verification and upload, it releases the
 RAM copy of each device block. A device-only lease exposes a handle and
 `data=None`. The device handle stays pinned for the whole request.
 
-`plan_tiered_tasks` rejects plans when the RAM-only blocks do not fit RAM,
-the device blocks do not fit the GPU budget, or any device block exceeds
-the available RAM for its temporary upload buffer. Upload groups use as many
+`plan_tiered_tasks` rejects plans when the RAM-only blocks do not fit RAM or
+the device blocks do not fit the GPU budget. Without `chunk_bytes`, each
+device block must fit the RAM transfer buffer. With `chunk_bytes`, oversized
+device blocks use [bounded streaming](CHUNKED_DEVICE.md), and blocks that
+cannot fit RAM are selected for the GPU before task heat is considered.
+Normal upload groups use as many
 parallel reads as fit that RAM buffer; groups proceed in sequence when RAM is
 smaller. On a failed transfer or digest check, the pool releases reservations
 and no corrupted block is exposed. Device-only entries are removed entirely
@@ -38,7 +41,8 @@ This is **logical budget accounting with a simulated adapter**, not proof of
 real VRAM usage. The optional real CUDA transfer adapter is synchronous and
 has not yet been run on the target GPU. There is no GPU inference kernel to
 consume device-only weights. FIFO scheduling, cancellation and chunked
-transfers are open work. The CPU reference requires RAM bytes
-and therefore uses the original `use_tasks` mode. A 15-point measured device
+transfers running in parallel across oversized blocks are open work. The CPU
+reference requires RAM bytes and therefore uses the original `use_tasks`
+mode. A 15-point measured device
 backend milestone and the 15-point real two-model inference milestone remain
 unpassed.

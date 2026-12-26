@@ -38,7 +38,11 @@ stages selected tensors from two independent test files. It does not decode
 a real quantized model or its tokenizer. A third unscored check exercises
 exclusive RAM/GPU placement for multiple models using a simulated device,
 including grouped parallel reads and failure cleanup. These checks are
-visible without changing the 30% score.
+joined by a fourth unscored check: two blocks larger than the RAM transfer
+buffer are verified and uploaded in bounded chunks using a simulated device.
+All four checks are visible without changing the 30% score. A separate
+manual chunked CUDA smoke command is ready for hardware validation, but no
+hardware result has been recorded.
 The adapter in `plasma/cuda_device.py` is only checked against a simulated
 driver. It has not changed the GPU gates or the percentage. On a real GPU,
 `python -m benchmarks.progress --hardware` runs the bounded round-trip

@@ -110,6 +110,33 @@ class CudaDeviceAdapter:
         with self._lock:
             return sum(handle.size for handle in self._live.values())
 
+    def allocate(self, size: int) -> CudaBuffer:
+        """Reserve device bytes for bounded, synchronous chunk writes."""
+        if type(size) is not int or size <= 0:
+            raise ValueError("invalid CUDA allocation size")
+        with self._lock, self._current():
+            pointer = ctypes.c_uint64()
+            self._check("cuMemAlloc_v2", self._lib.cuMemAlloc_v2(
+                ctypes.byref(pointer), size))
+            handle = CudaBuffer(pointer.value, size, self._owner)
+            self._live[pointer.value] = handle
+            return handle
+
+    def write_chunk(self, handle: CudaBuffer, offset: int, data: bytes) -> None:
+        """Copy one complete host chunk into an owned allocation at offset."""
+        if (type(offset) is not int or offset < 0 or not isinstance(data, bytes)
+                or not data):
+            raise ValueError("invalid CUDA chunk")
+        with self._lock, self._current():
+            if (not isinstance(handle, CudaBuffer) or handle._owner is not self._owner
+                    or self._live.get(handle.address) is not handle):
+                raise ValueError("foreign or already freed CUDA buffer")
+            if offset + len(data) > handle.size or handle.address + offset > (1 << 64) - 1:
+                raise ValueError("CUDA chunk exceeds allocation")
+            source = ctypes.c_char_p(data)
+            self._check("cuMemcpyHtoD_v2", self._lib.cuMemcpyHtoD_v2(
+                handle.address + offset, ctypes.cast(source, ctypes.c_void_p), len(data)))
+
     def upload(self, data: bytes) -> CudaBuffer:
         """Synchronously allocate and copy one immutable host buffer."""
         if not isinstance(data, bytes) or not data:

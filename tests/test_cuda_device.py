@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from benchmarks.cuda_smoke import run as run_smoke
+from benchmarks.chunked_cuda_smoke import run as run_chunked_smoke
 from plasma.cuda_device import CudaDeviceAdapter, CudaError
 from plasma.multimodel import ModelBlock, ModelPool
 
@@ -88,7 +89,47 @@ class FakeDriver:
         return 0
 
 
+class ChunkDriver(FakeDriver):
+    def _cuMemAlloc_v2(self, output, size):
+        result = super()._cuMemAlloc_v2(output, size)
+        self.allocations[output._obj.value] = bytearray(size)
+        return result
+
+    def _cuMemcpyHtoD_v2(self, destination, source, size):
+        if self.fail_copy:
+            return 2
+        for base, payload in self.allocations.items():
+            offset = destination - base
+            if 0 <= offset and offset + size <= len(payload):
+                payload[offset:offset + size] = ctypes.string_at(source, size)
+                return 0
+        return 2
+
+    def _cuMemcpyDtoH_v2(self, destination, source, size):
+        ctypes.memmove(destination, bytes(self.allocations[source]), size)
+        return 0
+
+
 class CudaDeviceTests(unittest.TestCase):
+    def test_synchronous_chunk_offsets_and_cleanup(self):
+        driver = ChunkDriver()
+        with CudaDeviceAdapter(library=driver) as device:
+            handle = device.allocate(6)
+            device.write_chunk(handle, 0, b"abc")
+            device.write_chunk(handle, 3, b"\x00XY")
+            self.assertEqual(device.download(handle), b"abc\x00XY")
+            self.assertEqual(device.allocated_bytes, 6)
+            for offset, chunk in ((6, b"z"), (-1, b"z"), (0, b"")):
+                with self.subTest(offset=offset), self.assertRaises(ValueError):
+                    device.write_chunk(handle, offset, chunk)
+            driver.fail_copy = True
+            with self.assertRaises(CudaError):
+                device.write_chunk(handle, 0, b"z")
+            self.assertEqual(device.allocated_bytes, 6)
+            device.free(handle)
+            self.assertFalse(driver.allocations)
+        self.assertEqual(driver.current, 0x333)
+
     def test_binary_upload_cleanup_context_and_double_free(self):
         driver = FakeDriver()
         with CudaDeviceAdapter(library=driver) as device:
@@ -158,6 +199,15 @@ class CudaDeviceTests(unittest.TestCase):
             result = run_smoke()
         self.assertEqual(result["models"], 2)
         self.assertEqual(result["bytes_each"], 262144)
+        self.assertFalse(driver.allocations)
+        self.assertEqual(driver.releases, 1)
+
+    def test_chunked_smoke_logic_with_fake_driver_is_not_hardware_evidence(self):
+        driver = ChunkDriver(64 * 1024 * 1024, 128 * 1024 * 1024)
+        adapter = CudaDeviceAdapter(library=driver)
+        with patch("benchmarks.chunked_cuda_smoke.CudaDeviceAdapter", return_value=adapter):
+            result = run_chunked_smoke()
+        self.assertEqual((result["models"], result["chunk_bytes"]), (2, 262144))
         self.assertFalse(driver.allocations)
         self.assertEqual(driver.releases, 1)
 

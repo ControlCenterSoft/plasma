@@ -135,7 +135,7 @@ class TieredPlan:
 
 
 def plan_tiered_tasks(tasks: list[Task], ram_bytes: int,
-                      gpu_bytes: int) -> TieredPlan:
+                      gpu_bytes: int, chunk_bytes: int | None = None) -> TieredPlan:
     """Place each selected block exclusively in RAM or GPU memory.
 
     Device blocks use RAM briefly for upload and integrity verification.
@@ -144,15 +144,46 @@ def plan_tiered_tasks(tasks: list[Task], ram_bytes: int,
     """
     if not tasks or ram_bytes < 0 or gpu_bytes < 0:
         raise ValueError("empty task batch or negative memory budget")
+    if chunk_bytes is not None and (type(chunk_bytes) is not int or chunk_bytes <= 0
+                                    or chunk_bytes > ram_bytes):
+        raise ValueError("invalid streaming chunk budget")
     virtual_ram = sum(demand.block.size for task in tasks for demand in task.blocks)
     base = plan_tasks(tasks, virtual_ram, gpu_bytes)
-    gpu_keys = set(base.preferred_gpu)
+    blocks = base.ordered_blocks
+    gpu_keys = {(block.model, block.name) for block in blocks
+                if block.size > ram_bytes}
+    used_gpu = sum(block.size for block in blocks
+                   if (block.model, block.name) in gpu_keys)
+    if used_gpu > gpu_bytes:
+        raise BufferError("mandatory device blocks exceed GPU budget")
+    host_bytes = sum(block.size for block in blocks
+                     if (block.model, block.name) not in gpu_keys)
+    # First make the host footprint fit. A block larger than RAM must live on
+    # the device even if its demand estimate is low. Then spend any remaining
+    # device capacity on the task-aware preferences from the base planner.
+    for block in sorted(blocks, key=lambda item: (-item.size, item.model, item.name)):
+        key = (block.model, block.name)
+        if host_bytes <= ram_bytes:
+            break
+        if key not in gpu_keys and block.size <= gpu_bytes - used_gpu:
+            gpu_keys.add(key)
+            used_gpu += block.size
+            host_bytes -= block.size
+    if host_bytes > ram_bytes:
+        raise BufferError("tiered placement cannot fit host blocks")
+    for block in blocks:
+        key = (block.model, block.name)
+        if (key in base.preferred_gpu and key not in gpu_keys and
+                block.size <= gpu_bytes - used_gpu):
+            gpu_keys.add(key)
+            used_gpu += block.size
     gpu = tuple(block for block in base.ordered_blocks
                 if (block.model, block.name) in gpu_keys)
     host = tuple(block for block in base.ordered_blocks
                  if (block.model, block.name) not in gpu_keys)
     host_bytes = sum(block.size for block in host)
-    transfer_bytes = max((block.size for block in gpu), default=0)
+    transfer_bytes = max((min(block.size, chunk_bytes) if chunk_bytes is not None
+                          else block.size for block in gpu), default=0)
     if host_bytes > ram_bytes or transfer_bytes > ram_bytes:
         raise BufferError("tiered placement exceeds RAM or transfer budget")
     return TieredPlan(gpu, host, host_bytes, sum(block.size for block in gpu),
@@ -233,7 +264,8 @@ def use_tasks(pool: ModelPool, tasks: list[Task], timeout: float | None = None):
 
 
 @contextmanager
-def _stage_tiered_plan(pool: ModelPool, plan: TieredPlan):
+def _stage_tiered_plan(pool: ModelPool, plan: TieredPlan,
+                       chunk_bytes: int | None):
     leases = ExitStack()
     # Close a partially staged batch while admission is still held. Its own
     # pin releases must not wake the request's capacity-wait retry loop.
@@ -242,6 +274,14 @@ def _stage_tiered_plan(pool: ModelPool, plan: TieredPlan):
             group: list[ModelBlock] = []
             group_bytes = 0
             for block in plan.gpu_only:
+                if block.size > pool.ledger.capacity["ram"]:
+                    if group:
+                        leases.enter_context(pool.stage_device_only_many(tuple(group)))
+                        group, group_bytes = [], 0
+                    assert chunk_bytes is not None
+                    leases.enter_context(pool.stage_streamed_device_only(
+                        block, chunk_bytes))
+                    continue
                 if group and group_bytes + block.size > pool.ledger.capacity["ram"]:
                     leases.enter_context(pool.stage_device_only_many(tuple(group)))
                     group, group_bytes = [], 0
@@ -280,7 +320,7 @@ def _stage_tiered_plan(pool: ModelPool, plan: TieredPlan):
 
 @contextmanager
 def use_tiered_tasks(pool: ModelPool, tasks: list[Task],
-                     wait_timeout: float = 0.0):
+                     wait_timeout: float = 0.0, chunk_bytes: int | None = None):
     """Keep a tiered multi-model request resident, optionally waiting for room.
 
     The wait applies only to admission failures caused by busy resources;
@@ -291,7 +331,7 @@ def use_tiered_tasks(pool: ModelPool, tasks: list[Task],
     if not isfinite(wait_timeout) or wait_timeout < 0:
         raise ValueError("invalid tiered admission timeout")
     plan = plan_tiered_tasks(tasks, pool.ledger.capacity["ram"],
-                             pool.ledger.capacity["gpu"])
+                             pool.ledger.capacity["gpu"], chunk_bytes)
     if plan.gpu_only and pool._device is None:
         raise RuntimeError("device adapter required for tiered placement")
     deadline = monotonic() + wait_timeout
@@ -299,7 +339,7 @@ def use_tiered_tasks(pool: ModelPool, tasks: list[Task],
         epoch = pool.capacity_epoch()
         admitted = False
         try:
-            with _stage_tiered_plan(pool, plan) as session:
+            with _stage_tiered_plan(pool, plan, chunk_bytes) as session:
                 admitted = True
                 yield session
             return

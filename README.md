@@ -49,6 +49,9 @@ New admissions pause until all phases of a tiered batch are pinned, then
 continue alongside its active request when memory is available.
 Tiered requests may also wait for a busy model to release capacity using a
 bounded timeout; permanent errors still fail promptly.
+An optional verified chunk upload can stage a GPU block larger than the RAM
+transfer buffer. The chunked path remains synchronous and has not been run
+on the target GPU.
 
 Run `python -m benchmarks.progress` for the current, test-gated milestone
 percentage and its exact criteria. This is a planning metric, not a claim that
@@ -59,6 +62,7 @@ The [two-model CPU reference](docs/REFERENCE_BATCH.md) describes the
 end-to-end file, placement and arithmetic check and its limits.
 See [GGUF index limits](docs/GGUF_INDEX.md) for the file-format subset.
 See [exclusive tier placement](docs/TIERED_TASKS.md) for memory limits.
+See [chunked transfer limits](docs/CHUNKED_DEVICE.md) for the upload path.
 
 On an authorized NVIDIA GPU host, run `python -m benchmarks.cuda_smoke` to
 verify two independent file-backed transfers and byte-for-byte readback.

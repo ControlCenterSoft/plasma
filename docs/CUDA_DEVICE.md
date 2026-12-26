@@ -12,6 +12,10 @@ estimate. That estimate may change before allocation; a successful logical
 memory plan cannot guarantee a successful driver allocation. Reserve device
 headroom and handle allocation failure. `download` has a 1 MiB default limit
 and exists only for diagnostic byte-for-byte readback.
+The adapter also exposes `allocate(size)` and synchronous
+`write_chunk(handle, offset, bytes)` with ownership and bounds checks for
+the [chunked pool path](CHUNKED_DEVICE.md). These calls have simulated-driver
+coverage only; no hardware claim follows from those tests.
 
 The manual `python -m benchmarks.cuda_smoke` command uses two locally
 generated 256 KiB blocks. It verifies both transfers, compares downloaded
@@ -19,6 +23,9 @@ bytes, checks residency accounting and releases allocations. It requires a
 machine with the NVIDIA driver and accessible GPU. Run it from a trusted
 Plasma checkout on the target machine. Do not send model assets or secrets
 to the smoke test; it creates its own files.
+`python -m benchmarks.chunked_cuda_smoke` separately tests two 2 MiB blocks
+with one 256 KiB RAM transfer buffer. It too requires a real NVIDIA GPU and
+has not been run on the target machine.
 
 The unit tests inject a simulated driver and prove the call and cleanup
 contract only. They are **not** evidence that the hardware adapter works.
