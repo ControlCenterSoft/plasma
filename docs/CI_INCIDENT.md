@@ -1,5 +1,19 @@
 # GitHub Actions incident: runner startup failures
 
+## Confirmed cause on 26 December 2026
+
+The public summary of pull request run `51905905888` displays the job
+annotation: "The job was not started because your account is locked due to a
+billing issue." The run finished in three seconds before test steps began.
+This establishes an account billing lock as the reason this run could not
+start. It does not imply a failed Python test or a broken workflow.
+
+The account owner must resolve the billing lock in GitHub account or
+organization billing settings. After GitHub lifts the lock, run the runner
+diagnostic and the full test workflow; require both to succeed before
+claiming CI is restored. Do not change repository security or weaken tests
+to work around this block.
+
 ## Confirmed observations
 
 - Multiple push-triggered `Python tests` runs concluded `failure`.
@@ -8,7 +22,8 @@
 - The GitHub connector returned no job steps and failed to retrieve job logs
   for examined failed jobs (HTTP 404 / BlobNotFound).
 - These facts do **not** establish that the Python unit tests failed.
-  The underlying reason remains unverified.
+  The reason for the earlier runs was unverified at the time; the later run
+  above has an explicit billing annotation.
 
 ## Changes applied
 

@@ -28,6 +28,7 @@ readiness. Production readiness is **no** until the real-model gates pass.
 
 For each new gate, add its implementation, relevant acceptance tests and
 test patterns to `benchmarks/progress.py` together. The CI workflow is
-configured to run the report after the full test suite. GitHub-hosted jobs
-currently fail before any steps start (see `CI_INCIDENT.md`), so the
-reported 20% is locally verified but not yet CI verified.
+configured to run the report after the full test suite. GitHub currently
+refuses to start jobs because the repository account is locked by a billing
+issue (see `CI_INCIDENT.md`), so the reported 20% is locally verified but
+not yet CI verified.
