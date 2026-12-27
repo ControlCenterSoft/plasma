@@ -138,3 +138,6 @@ See [CUDA adapter limits](docs/CUDA_DEVICE.md) before treating its output as
 hardware evidence.
 The recorded bounded result and its exact limits are in
 [hardware validation](docs/HARDWARE_VALIDATION.md).
+The [F32 CUDA arithmetic probe](docs/GPU_F32_PROBE.md) submits two verified
+real router rows on independent streams and checks GPU results against CPU.
+It is an unscored selected-row experiment, not full-model GPU inference.

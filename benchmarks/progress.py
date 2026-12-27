@@ -46,6 +46,7 @@ UNSCORED_CHECKS = (
     ("qwen2_byte_bpe_synthetic", "test_tokenizer.py"),
     ("exclusive_ram_gpu_multi_model_placement", "test_tiered_tasks.py"),
     ("chunked_verified_device_upload", "test_streamed_transfer.py"),
+    ("two_model_f32_cuda_abi_boundary", "test_gpu_f32.py"),
 )
 
 

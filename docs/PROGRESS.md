@@ -75,7 +75,7 @@ sigmoid-gated shared expert for two or more GGUF files through bounded,
 independently verified CPU windows. A synthetic numerical oracle validates
 the arithmetic, but there is no independent full real-model MoE oracle yet.
 None of these checks runs attention, the recurrent path or token generation. All
-seventeen checks are visible without changing the default 30% score. The
+checks are visible without changing the default 30% score. The
 thirteenth check scans a selected expert's complete gate/up/down payload in
 verified, bounded windows for provably zero dequantization scales. It is a
 read-only diagnostic, not numerical parity or a viable model. See
@@ -100,6 +100,11 @@ manual chunked CUDA smoke command also passed on the target GPU; see
 An opt-in bounded pinned-host CUDA stream path can now submit two model
 uploads concurrently. Its separate smoke test and simulated-driver ordering
 test are unscored; no physical DMA overlap or inference parity is inferred.
+The eighteenth unscored check validates the bounded CUDA F32 ABI inputs and
+distinct model results with a fake kernel. The separate real-device command
+compiles the source locally and compares two verified, CPU-dequantized router
+rows against an independent CPU sum. It is not a GPU quantization kernel or
+an inference-ready layer; see [CUDA arithmetic limits](GPU_F32_PROBE.md).
 For tokenizer evidence, run on the authorized host (replace both paths):
 
 ```bash
