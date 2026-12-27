@@ -35,6 +35,7 @@ UNSCORED_CHECKS = (
     ("two_model_weight_capacity_lower_bound", "test_model_capacity.py"),
     ("two_model_bounded_weight_windows", "test_streaming.py"),
     ("complete_qwen35_hybrid_inventory", "test_qwen35_manifest.py"),
+    ("two_model_selected_expert_subgraph", "test_gguf_expert.py"),
     ("qwen2_byte_bpe_synthetic", "test_tokenizer.py"),
     ("exclusive_ram_gpu_multi_model_placement", "test_tiered_tasks.py"),
     ("chunked_verified_device_upload", "test_streamed_transfer.py"),

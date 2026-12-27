@@ -186,6 +186,35 @@ class GGUFIndex:
         name = f"{tensor.name}@rows[{first_row}:{first_row + row_count}]"
         return self._verified_block(model, name, offset, size)
 
+    def block_expert_rows(self, model: str, tensor_name: str,
+                          expert: int, first_row: int, row_count: int) -> ModelBlock:
+        """Hash only selected rows of one expert in an exact 3D tensor.
+
+        GGUF dimensions are (columns, rows per expert, experts). Selecting a
+        slice never hashes or stages the other experts in the tensor.
+        """
+        tensor = next((item for item in self.tensors if item.name == tensor_name), None)
+        if (tensor is None or not model or len(tensor.dimensions) != 3 or
+                not tensor.exact_payload_size or tensor.type_code not in _EXACT_TENSOR_BLOCKS):
+            raise ValueError("unsupported GGUF expert row selection")
+        columns, rows, experts = tensor.dimensions
+        if (type(expert) is not int or type(first_row) is not int or
+                type(row_count) is not int or not 0 <= expert < experts or
+                first_row < 0 or row_count <= 0 or first_row + row_count > rows):
+            raise ValueError("GGUF expert row selection outside tensor")
+        elements, width = _EXACT_TENSOR_BLOCKS[tensor.type_code]
+        if columns % elements:
+            raise ValueError("GGUF expert row is not block aligned")
+        stride = columns // elements * width
+        size = row_count * stride
+        if size > MAX_ROW_SLICE_BYTES:
+            raise ValueError("GGUF expert row selection exceeds bound")
+        offset = tensor.offset + (expert * rows + first_row) * stride
+        if offset + size > tensor.offset + tensor.size:
+            raise ValueError("GGUF expert row selection exceeds payload")
+        name = f"{tensor.name}@expert[{expert}]rows[{first_row}:{first_row + row_count}]"
+        return self._verified_block(model, name, offset, size)
+
     def _verified_block(self, model: str, name: str,
                         offset: int, size: int) -> ModelBlock:
         digest = sha256()

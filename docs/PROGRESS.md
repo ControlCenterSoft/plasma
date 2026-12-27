@@ -64,7 +64,11 @@ real-row parity command and tokenizer gate cover only selected rows and text
 cases; neither decodes a complete language model.
 The ninth check validates a complete qwen35moe tensor-directory shape inventory
 and paired per-layer size bounds for two models; it reads no weight payload and
-does not run the recurrent, attention or expert graph. All nine checks are
+does not run the recurrent, attention or expert graph. A tenth check executes
+one complete selected expert's gate/up/down subgraph per checkpoint with
+bounded verified 3D row windows, original CPU SwiGLU arithmetic and safe
+two-model lookahead. It does not execute routing, attention, the recurrent
+path or token generation. All ten checks are
 visible without changing the default 30% score. A separate
 manual chunked CUDA smoke command also passed on the target GPU; see
 [hardware validation](HARDWARE_VALIDATION.md).
@@ -102,6 +106,12 @@ The [qwen35moe structural inventory](QWEN35_MANIFEST.md) validates all tensor
 names and shape relations for two installed checkpoints without loading their
 weights. Its per-layer bound is not an executable placement plan, so the
 10-point full-model reader gate remains open.
+The [selected expert CPU subgraph](GGUF_EXPERT.md) walks all gate/up/down
+rows for two selected experts while retaining only bounded verified windows.
+The unscored check remains separate from the complete reader, two-model
+inference and hardware parity gates. The percentage stays at 40% on the
+measured host because none of those remaining gates have a passing full-model
+acceptance test; the check does not change the denominator or award points.
 
 The adapter in `plasma/cuda_device.py` passed a bounded round-trip with the
 real driver. On a real GPU,

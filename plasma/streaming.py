@@ -41,7 +41,9 @@ def stream_model_windows(pool: ModelPool, sequences: tuple[ModelSequence, ...],
     before the next window is admitted. On early exit or error, closing the
     iterator releases the current window as well. When spare RAM can hold
     every block of the next window, start its verified host reads while the
-    current window is leased; otherwise continue without lookahead.
+    current window is leased. Idle host-only cache may be reclaimed to make
+    room, but active leases and GPU copies are never evicted for speculation.
+    If there is still insufficient room, continue without lookahead.
     """
     if type(prefetch_next) is not bool:
         raise ValueError("prefetch_next must be boolean")
@@ -100,19 +102,16 @@ def stream_model_windows(pool: ModelPool, sequences: tuple[ModelSequence, ...],
                     if prefetch_next and index + 1 < count:
                         next_plan = plans[index + 1]
                         next_blocks = (*next_plan.gpu_only, *next_plan.ram_only)
-                        # Do not evict an active request or rely on idle
-                        # eviction for speculative reads. GPU-only cached
-                        # entries also fail closed in stage_many_pinned.
-                        with pool._lock:
-                            free_ram = pool.ledger.available("ram")
-                        if sum(block.size for block in next_blocks) <= free_ram:
-                            candidate = pool.stage_many_pinned(tuple(next_blocks))
-                            try:
-                                futures = candidate.__enter__()
-                            except BufferError:
-                                pass
-                            else:
-                                prefetch_context, prefetch_futures = candidate, futures
+                        # Reclaim only unused host-only cache entries. Never
+                        # evict a leased block or an idle GPU copy to speculate.
+                        candidate = pool.stage_many_pinned(tuple(next_blocks),
+                                                            speculative=True)
+                        try:
+                            futures = candidate.__enter__()
+                        except BufferError:
+                            pass
+                        else:
+                            prefetch_context, prefetch_futures = candidate, futures
                     yield WindowSession(index, session, prefetched)
         finally:
             if prefetch_context is not None:

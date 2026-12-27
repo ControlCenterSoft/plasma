@@ -154,3 +154,20 @@ def matrix_rows_from_index(index: GGUFIndex, model: str, tensor_name: str,
         raise ValueError("GGUF CPU reference matrix exceeds bound")
     return GGUFMatrix(index.block_rows(model, tensor_name, first_row, row_count),
                       row_count, cols, tensor.type_code)
+
+
+def matrix_expert_rows_from_index(index: GGUFIndex, model: str, tensor_name: str,
+                                  expert: int, first_row: int,
+                                  row_count: int) -> GGUFMatrix:
+    """Evaluate bounded rows from one expert of a 3D GGUF tensor."""
+    tensor = next((item for item in index.tensors if item.name == tensor_name), None)
+    if tensor is None or tensor.type_code not in (0, 1, 2, 8, 23):
+        raise ValueError("unsupported GGUF expert matrix type")
+    if len(tensor.dimensions) != 3 or not tensor.exact_payload_size:
+        raise ValueError("GGUF expert matrix requires exact 3D payload")
+    cols = tensor.dimensions[0]
+    if type(row_count) is not int or row_count > MAX_MATRIX_ELEMENTS // cols:
+        raise ValueError("GGUF expert CPU reference matrix exceeds bound")
+    return GGUFMatrix(index.block_expert_rows(model, tensor_name, expert,
+                                               first_row, row_count),
+                      row_count, cols, tensor.type_code)

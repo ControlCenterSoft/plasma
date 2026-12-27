@@ -4,8 +4,14 @@
 F32, F16, Q4_0, Q8_0 or IQ4_XS tensor from the independent GGUF v3 index.
 `matrix_rows_from_index` selects whole rows of a larger tensor without hashing
 or staging the other rows. The shape uses GGUF's first dimension as columns
-and second as rows. At most 4096 evaluated elements are accepted. Quantized
-rows must contain whole groups of 32 values. Each Q4_0 group has an F16 scale
+and second as rows. At most 4096 evaluated elements are accepted.
+`matrix_expert_rows_from_index` selects bounded rows of one expert in an exact
+3D tensor with dimensions (columns, rows per expert, experts). Neither the
+other experts nor the remaining rows are hashed or staged. The same 4096
+evaluated-element bound applies to each selection. See
+[selected expert execution](GGUF_EXPERT.md) for a two-checkpoint CPU subgraph.
+
+Quantized rows must contain whole groups of 32 values. Each Q4_0 group has an F16 scale
 and 16 bytes of packed nibbles; the lower and upper nibbles address successive
 16-column halves. Each Q8_0 group has an F16 scale and 32 signed bytes. The
 reference checks finite input, scales, weights and output.

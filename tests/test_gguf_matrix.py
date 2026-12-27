@@ -6,7 +6,8 @@ from pathlib import Path
 from struct import pack, pack_into
 
 from plasma.gguf_index import read_gguf_index
-from plasma.gguf_matrix import matrix_from_index, matrix_rows_from_index
+from plasma.gguf_matrix import (matrix_expert_rows_from_index, matrix_from_index,
+                                matrix_rows_from_index)
 from plasma.multimodel import ModelPool, Resident
 from plasma.task_placement import Demand, Task, use_tasks
 
@@ -42,6 +43,55 @@ class GGUFMatrixTests(unittest.TestCase):
         path = self.path / name
         path.write_bytes(_gguf(tensors))
         return path
+
+    def test_selected_expert_rows_from_two_3d_quantized_files(self):
+        q8_rows = [pack("<e", scale) + bytes([first] + [0] * 31)
+                   for scale, first in ((1, 0), (2, 0), (3, 2), (4, 0))]
+        q8 = read_gguf_index(self.write("expert-q8.gguf", [
+            ("blk.0.ffn_gate_exps.weight", (32, 2, 2), 8, b"".join(q8_rows))]))
+        one = bytearray(136)
+        pack_into("<eH", one, 0, 1.0, 2)
+        one[4], one[8] = 1, 8  # first column: (33 - 32) * grid[8] = 1
+        iq4 = read_gguf_index(self.write("expert-iq4.gguf", [
+            ("blk.0.ffn_gate_exps.weight", (256, 2, 2), 23,
+             bytes(136) + bytes(one) + bytes(272))]))
+        first = matrix_expert_rows_from_index(
+            q8, "model-a", "blk.0.ffn_gate_exps.weight", 1, 0, 1)
+        second = matrix_expert_rows_from_index(
+            iq4, "model-b", "blk.0.ffn_gate_exps.weight", 0, 1, 1)
+        self.assertEqual((first.block.offset, first.block.size),
+                         (q8.tensors[0].offset + 2 * 34, 34))
+        self.assertEqual((second.block.offset, second.block.size),
+                         (iq4.tensors[0].offset + 136, 136))
+        tasks = [Task(matrix.block.model, matrix.block.model,
+                      (Demand(matrix.block, 1.0),)) for matrix in (first, second)]
+        with ModelPool(170, 0) as pool, use_tasks(pool, tasks) as session:
+            values = tuple(matrix.matvec(session.blocks[
+                (matrix.block.model, matrix.block.name)],
+                (1.0,) + (0.0,) * (matrix.cols - 1))
+                for matrix in (first, second))
+            self.assertEqual(values, ((6.0,), (1.0,)))
+            pool.ledger.check()
+
+    def test_expert_rows_reject_wrong_expert_shape_and_opaque_quantization(self):
+        index = read_gguf_index(self.write("expert-bad.gguf", [
+            ("expert", (32, 2, 2), 8, bytes(4 * 34))]))
+        for expert, start, count in ((-1, 0, 1), (2, 0, 1),
+                                     (0, -1, 1), (0, 2, 1),
+                                     (0, 0, 0), (0, 1, 2),
+                                     (True, 0, 1)):
+            with self.subTest(expert=expert, start=start, count=count):
+                with self.assertRaisesRegex(ValueError, "outside tensor"):
+                    matrix_expert_rows_from_index(index, "model", "expert",
+                                                  expert, start, count)
+        with self.assertRaisesRegex(ValueError, "exact 3D"):
+            matrix_expert_rows_from_index(read_gguf_index(self.write(
+                "two-d.gguf", [("dense", (32, 2), 8, bytes(2 * 34))])),
+                "model", "dense", 0, 0, 1)
+        with self.assertRaisesRegex(ValueError, "unsupported"):
+            matrix_expert_rows_from_index(read_gguf_index(self.write(
+                "q5-expert.gguf", [("expert", (256, 1, 1), 13, bytes(176))])),
+                "model", "expert", 0, 0, 1)
 
     def test_two_quantized_files_compute_independent_results_in_one_lease(self):
         # Low nibbles address columns 0..15; high nibbles address 16..31.

@@ -50,7 +50,11 @@ A bounded CPU reference evaluates selected F32, F16, Q4_0, Q8_0 and IQ4_XS GGUF
 matrices from verified host bytes. Whole-row selection can read only a small
 slice of a large tensor and hold rows from two different checkpoints in the
 shared pool. This IQ4_XS path is a bounded CPU reference, not a GPU inference
-kernel. Complete model execution and real-token generation remain open work.
+kernel. A selected-expert path also reads 3D gate/up/down rows for one expert
+per model, then computes complete bounded CPU SwiGLU expert subgraphs under
+one shared RAM limit. Speculative next-window reads can reclaim idle
+host-only cache without evicting active or GPU-resident copies. Complete
+model execution and real-token generation remain open work.
 An optional tiered request path can release a verified GPU block's host copy,
 so two models can fit across RAM and VRAM even when their combined blocks do
 not fit RAM alone. A synthetic two-block chunked transfer passed on the GPU;
@@ -82,6 +86,8 @@ The [two-model CPU reference](docs/REFERENCE_BATCH.md) describes the
 end-to-end file, placement and arithmetic check and its limits.
 See [GGUF index limits](docs/GGUF_INDEX.md) for the file-format subset.
 See [GGUF numerical reference](docs/GGUF_MATRIX.md) for the supported matrix types.
+See [selected expert execution](docs/GGUF_EXPERT.md) for the two-checkpoint
+subgraph, read-only hardware probe and its observed checkpoint limitation.
 See [whole-model capacity preflight](docs/MODEL_CAPACITY.md) for an honest
 read-only lower bound before attempting to place two or more GGUF checkpoints.
 See [qwen35moe structural inventory](docs/QWEN35_MANIFEST.md) for a complete

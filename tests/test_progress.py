@@ -17,6 +17,7 @@ class ProgressEvidenceTests(unittest.TestCase):
             {"check": "two_model_weight_capacity_lower_bound", "passed": True},
             {"check": "two_model_bounded_weight_windows", "passed": True},
             {"check": "complete_qwen35_hybrid_inventory", "passed": True},
+            {"check": "two_model_selected_expert_subgraph", "passed": True},
             {"check": "qwen2_byte_bpe_synthetic", "passed": True},
             {"check": "exclusive_ram_gpu_multi_model_placement", "passed": True},
             {"check": "chunked_verified_device_upload", "passed": True}])

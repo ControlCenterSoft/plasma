@@ -228,7 +228,8 @@ class ModelPool:
     @contextmanager
     def stage_many_pinned(self, blocks: tuple[ModelBlock, ...],
                           preferred_gpu: frozenset[tuple[str, str]] = frozenset(),
-                          *, host_required: bool = True):
+                          *, host_required: bool = True,
+                          speculative: bool = False):
         """Keep a batch resident from scheduling through the caller's use.
 
         Admission and pinning are one critical section. An unrelated request
@@ -236,6 +237,8 @@ class ModelPool:
         The GPU tier remains best effort when another request holds a lease.
         """
         keys = [self._key(block) for block in blocks]
+        if type(speculative) is not bool or (speculative and preferred_gpu):
+            raise ValueError("speculative staging requires host-only blocks")
         if len(set(keys)) != len(keys) or not preferred_gpu.issubset(keys):
             raise ValueError("duplicate or unknown batch block")
         for block in blocks:
@@ -262,13 +265,33 @@ class ModelPool:
                     if entry is not None:
                         entry.pins += 1
                         pinned.append(key)
-                if not self._make_room("ram", new_bytes):
+                if speculative:
+                    # Preserve active leases and GPU copies. Old idle host
+                    # copies may be reclaimed to let a bounded next window
+                    # overlap the current one. Never evict requested keys.
+                    reclaimable = sum(entry.block.size for key, entry in self._entries.items()
+                                      if (key not in keys and entry.pins == 0 and
+                                          entry.future.done() and entry.data is not None and
+                                          entry.handle is None))
+                    if self.ledger.available("ram") + reclaimable < new_bytes:
+                        raise BufferError("RAM headroom unavailable for speculative batch")
+                    for key, entry in tuple(self._entries.items()):
+                        if self.ledger.available("ram") >= new_bytes:
+                            break
+                        if (key not in keys and entry.pins == 0 and
+                                entry.future.done() and entry.data is not None and
+                                entry.handle is None):
+                            self._remove(key)
+                    if self.ledger.available("ram") < new_bytes:
+                        raise BufferError("RAM headroom unavailable for speculative batch")
+                elif not self._make_room("ram", new_bytes):
                     raise BufferError("RAM budget exhausted for pinned batch")
                 # Release idle GPU copies that this task does not prefer.
                 # An entry with another lease still owns its device handle.
                 for key in keys:
                     entry = self._entries.get(key)
-                    if (entry is not None and key not in preferred_gpu and
+                    if (not speculative and entry is not None and
+                            key not in preferred_gpu and
                             entry.pins == 1 and entry.handle is not None):
                         assert self._device is not None
                         self._device.free(entry.handle)

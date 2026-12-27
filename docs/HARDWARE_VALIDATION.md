@@ -54,3 +54,18 @@ An earlier run reported an account-level billing lock; public standard-runner
 minutes are free (see [CI incident](CI_INCIDENT.md)). The subsequent push and
 PR runs
 `51998404138` and `51998408133` also failed before any job step.
+
+## Selected-expert development probe — 2026-12-27
+
+In a temporary source candidate on the same host, the read-only
+`benchmarks.real_expert_rows` probe verified two real GGUF expert rows,
+their digests and CPU coefficient arithmetic. Task priority placed one
+row in RAM and the other in VRAM, then reversed those tiers. The
+`benchmarks.real_expert_forward` CPU probe traversed 512 two-model
+verified windows with 511 scheduled next-window prefetches under a
+26,112-byte logical RAM budget. One selected expert produced a nonzero
+output; the other produced zero for the installed checkpoint and layer.
+See [selected expert execution](GGUF_EXPERT.md) for precise limitations.
+These are research probes, not a whole-model decode or a physical overlap
+measurement. The target GPU was used for the row placement check, whereas
+the complete selected-expert arithmetic ran on CPU.

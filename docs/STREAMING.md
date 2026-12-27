@@ -21,13 +21,15 @@ blocks retain their existing bounded chunk path. The file reads may overlap;
 CUDA uploads remain synchronous and can serialize inside the adapter.
 
 With `prefetch_next=True` (the default), a window starts verified host reads
-for **both models' next blocks** while the current window remains leased,
-provided their combined size fits currently free logical RAM. The reads are
+for **both models' next blocks** while the current window remains leased.
+Speculation may reclaim idle host-only cache entries when there is too little
+free logical RAM; it never evicts a leased block or an idle GPU copy. The reads are
 pinned and handed to the next window under one admission lock. A failed
 digest prevents that next window from being exposed; exiting early drains
 pending reads and releases their pins. A caller can disable lookahead with
-`prefetch_next=False`. When there is insufficient spare RAM, the scheduler
-skips the lookahead and continues with bounded sequential admission. Other
+`prefetch_next=False`. When free RAM plus reclaimable host-only cache cannot
+hold the next blocks, the scheduler skips lookahead and continues with bounded
+sequential admission. Reclaiming cache can require another read later. Other
 requests are not blocked by the wait for speculative I/O, but a pinned
 prefetch temporarily consumes RAM and may delay their admission. This is
 host-file prefetch, not asynchronous GPU upload.

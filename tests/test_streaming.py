@@ -195,6 +195,57 @@ class StreamingTests(unittest.TestCase):
                 release.set()
             pool.ledger.check()
 
+    def test_idle_host_cache_reclaimed_for_later_two_model_windows(self):
+        a = tuple(self.block("a", i) for i in range(6))
+        b = tuple(self.block("b", i) for i in range(6))
+        device = Device()
+        with ModelPool(16, 4, device, workers=2) as pool:
+            with stream_model_windows(pool, self.sequences(a, b)) as windows:
+                seen = []
+                for window in windows:
+                    seen.append(window.prefetched_blocks)
+                    self.assertTrue(all(pool._entries[(model, f"step-{window.index}")].pins
+                                        for model in ("a", "b")))
+                    pool.ledger.check()
+            self.assertEqual(seen, [0, 2, 2, 2, 2, 2])
+            self.assertTrue(all(entry.pins == 0 for entry in pool._entries.values()))
+        self.assertFalse(device.live)
+
+    def test_speculation_does_not_evict_idle_gpu_copy(self):
+        cached = self.block("c", 0)
+        active = self.block("a", 0)
+        next_block = self.block("b", 0)
+        device = Device()
+        with ModelPool(8, 8, device) as pool:
+            pool.stage(cached, prefer_gpu=True).result()
+            pool.stage(active, prefer_gpu=False).result()
+            with pool.lease("a", "step-0"):
+                with self.assertRaises(BufferError):
+                    with pool.stage_many_pinned((next_block,), speculative=True):
+                        self.fail("speculation displaced protected memory")
+                with pool.lease("c", "step-0") as resident:
+                    self.assertIsNotNone(resident.device_handle)
+                self.assertNotIn(("b", "step-0"), pool._entries)
+                pool.ledger.check()
+        self.assertFalse(device.live)
+
+    def test_speculation_reuses_requested_gpu_copy_without_dropping_it(self):
+        cached = self.block("b", 0)
+        active = self.block("a", 0)
+        device = Device()
+        with ModelPool(8, 8, device) as pool:
+            pool.stage(cached, prefer_gpu=True).result()
+            pool.stage(active, prefer_gpu=False).result()
+            with pool.lease("a", "step-0"):
+                with pool.stage_many_pinned((cached,), speculative=True) as pending:
+                    pending[0].result()
+                    with pool.lease("b", "step-0") as resident:
+                        self.assertIsNotNone(resident.device_handle)
+                        self.assertIsNotNone(resident.data)
+                    self.assertEqual(pool.ledger.used("gpu"), 4)
+                pool.ledger.check()
+        self.assertFalse(device.live)
+
 
 if __name__ == "__main__":
     unittest.main()
