@@ -133,3 +133,24 @@ nonzero scales in gate **18,944/32,768**, up **18,944/32,768** and down
 **32,768/32,768** Q8_0 blocks. This screen alone does not establish a
 numerical oracle or full-model health. It is an unscored gate and does not
 raise the 40% milestone. See [screening limits](GGUF_HEALTH.md).
+
+## Two-model preflight with a split checkpoint — 2026-12-27
+
+The exact published source at `24ac84dd3c133c676e86d659276041c750aef996`
+passed **278/278** unit tests locally and on the target GPU host through MGM.
+The read-only capacity command indexed the first Qwen35 checkpoint as one
+733-tensor file and the Qwen4 checkpoint as **one model with two shards and
+912 tensors**. The reader also accepts a later shard without a duplicate
+architecture value, as exercised by the synthetic fixture.
+
+With a 4 GiB RAM reserve and a 256 MiB VRAM reserve, the measured usable
+headroom was **45,723,951,104 RAM bytes** and **1,023,868,928 VRAM bytes**.
+The supported exact tensor payloads of both checkpoints totalled
+**60,315,105,280 bytes**, proving a **13,567,285,248-byte shortfall** for
+simultaneous full residency at that instant. Another **13,864,439,808 bytes**
+belonged to opaque quantization spans of the split checkpoint and were not
+used to claim this lower-bound shortfall. Free memory changes over time.
+The result does not imply that concurrent inference with bounded streaming
+is impossible; such an executor has not yet been validated. No Qwen4
+arithmetic, tokenizer parity or language generation was performed by this
+metadata-only preflight. See [shard-aware limits](GGUF_SHARDS.md).
