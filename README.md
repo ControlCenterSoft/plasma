@@ -41,8 +41,11 @@ remain pinned in the shared pool. It is not a full LLM inference path.
 A bounded, independently written GGUF v3 directory reader can locate and
 integrity-check selected tensors, including opaque quantized spans, and read
 bounded tokenizer metadata for two files. A separate original byte-level BPE
-path encodes and decodes synthetic `gpt2`/`qwen2` vocabularies. It has not
-matched a real model's tokenizer or decoded a real model.
+path handles explicit `gpt2`/`qwen2` and `gpt2`/`qwen35` vocabularies. It
+matched an independently recorded set of 26 token-ID cases for each of two
+real Qwen35 GGUF files; a separate 200-string probe also matched on one file.
+This is bounded tokenizer parity, not a complete model decode or real-token
+generation.
 A bounded CPU reference evaluates selected F32, F16, Q4_0, Q8_0 and IQ4_XS GGUF
 matrices from verified host bytes. Whole-row selection can read only a small
 slice of a large tensor and hold rows from two different checkpoints in the
@@ -66,7 +69,9 @@ cannot guarantee a later CUDA allocation will succeed.
 
 Run `python -m benchmarks.progress` for the current, test-gated milestone
 percentage and its exact criteria. This is a planning metric, not a claim that
-the product is ready to run real models. [Task-aware prefetch](docs/TASK_PLACEMENT.md)
+the product is ready to run real models. A live GPU adds five points and two
+real tokenizer files can add a separate five points when they pass the
+committed independent fixture. [Task-aware prefetch](docs/TASK_PLACEMENT.md)
 chooses GPU preferences across multiple model workloads; see also
 [progress and next gates](docs/PROGRESS.md).
 The [two-model CPU reference](docs/REFERENCE_BATCH.md) describes the

@@ -1,4 +1,4 @@
-"""Original, bounded byte-level BPE for the explicit GGUF qwen2 pre-tokenizer.
+"""Original, bounded byte-level BPE for explicit GGUF qwen2/qwen35 variants.
 
 This is a narrow text codec, not a model runner. Unsupported tokenizer
 variants fail closed until their behavior is verified independently.
@@ -43,18 +43,24 @@ def _number(char: str) -> bool:
     return category(char).startswith("N")
 
 
-def _other(char: str) -> bool:
-    return not char.isspace() and not _letter(char) and not _number(char)
+def _mark(char: str) -> bool:
+    return category(char).startswith("M")
 
 
-def _qwen2_pieces(text: str):
-    """Split by the known qwen2 letter, digit, punctuation and space rules.
+def _qwen2_pieces(text: str, *, include_marks: bool = False):
+    """Split by qwen2 rules, optionally grouping Unicode marks for qwen35.
 
     This scanner is iterative and does not invoke a recursive regex engine.
     It preserves every character, including line endings and combining marks.
     """
     position = 0
     end = len(text)
+    def word(char: str) -> bool:
+        return _letter(char) or (include_marks and _mark(char))
+
+    def other(char: str) -> bool:
+        return not char.isspace() and not word(char) and not _number(char)
+
     while position < end:
         for contraction in _CONTRACTIONS:
             if text[position:position + len(contraction)].lower() == contraction:
@@ -65,12 +71,12 @@ def _qwen2_pieces(text: str):
             start = position
             first = text[position]
             # One optional non-letter prefix, excluding CR/LF and numbers.
-            prefix = (first not in "\r\n" and not _letter(first) and
+            prefix = (first not in "\r\n" and not word(first) and
                       not _number(first) and position + 1 < end and
-                      _letter(text[position + 1]))
-            if _letter(first) or prefix:
+                      word(text[position + 1]))
+            if word(first) or prefix:
                 position += int(prefix)
-                while position < end and _letter(text[position]):
+                while position < end and word(text[position]):
                     position += 1
                 yield text[start:position]
                 continue
@@ -80,9 +86,9 @@ def _qwen2_pieces(text: str):
                 continue
             # A single ASCII space may join the following punctuation run.
             punct_start = position + int(first == " ")
-            if punct_start < end and _other(text[punct_start]):
+            if punct_start < end and other(text[punct_start]):
                 position = punct_start
-                while position < end and _other(text[position]):
+                while position < end and other(text[position]):
                     position += 1
                 while position < end and text[position] in "\r\n":
                     position += 1
@@ -105,8 +111,8 @@ class ByteBPETokenizer:
     """Per-model immutable vocabulary with request-local merge state."""
 
     def __init__(self, inventory: TokenizerInventory):
-        if inventory.model != "gpt2" or inventory.pre != "qwen2":
-            raise NotImplementedError("only explicit gpt2/qwen2 metadata is supported")
+        if inventory.model != "gpt2" or inventory.pre not in ("qwen2", "qwen35"):
+            raise NotImplementedError("only explicit gpt2/qwen2 or gpt2/qwen35 metadata is supported")
         if inventory.added_tokens:
             raise NotImplementedError("added GGUF tokens are not supported")
         if (inventory.token_types is not None and
@@ -136,6 +142,7 @@ class ByteBPETokenizer:
                 inventory.add_eos and "eos_token_id" not in special_ids):
             raise ValueError("automatic special token ID is missing")
         self._tokens = inventory.tokens
+        self._pre = inventory.pre
         self._vocab = vocab
         self._ranks = ranks
         self._control = frozenset(control)
@@ -199,7 +206,10 @@ class ByteBPETokenizer:
             raise ValueError("invalid or oversized tokenizer input")
         if len(allowed_special) > 128 or not allowed_special.issubset(self._special):
             raise ValueError("unknown or unapproved special token")
-        text = normalize("NFC", text)
+        # GGUF qwen35 matches the local model oracle on raw Unicode input.
+        # Do not silently collapse decomposed marks into precomposed letters.
+        if self._pre == "qwen2":
+            text = normalize("NFC", text)
         output: list[int] = []
         if self._automatic_bos is not None:
             output.append(self._automatic_bos)
@@ -213,7 +223,8 @@ class ByteBPETokenizer:
                 ordinary, remaining = remaining[:position], remaining[position + len(token):]
             else:
                 ordinary, remaining, token = remaining, "", None
-            for piece in _qwen2_pieces(ordinary):
+            for piece in _qwen2_pieces(ordinary,
+                                       include_marks=self._pre == "qwen35"):
                 output.extend(self._merge_piece(piece))
             if token is not None:
                 output.append(self._special[token])

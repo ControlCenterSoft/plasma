@@ -16,7 +16,8 @@ only its named narrow gate; it does not prove the product works end to end.
 | Concurrent model staging | 7 | File-backed multi-model and adapter tests pass |
 | Task-aware multi-model prefetch | 5 | Fair GPU preferences, dynamic task change and active leases pass |
 | Request-lifetime multi-model pinning | 5 | Two models stay resident through staging and use; failures release pins |
-| Full model reader and tokenizer | 15 | Real model assets decode against an independent oracle |
+| Two-model tokenizer parity | 5 | Two distinct real Qwen35 GGUF files match 26 independently recorded text/token-ID cases and decode back to the same text |
+| Full model reader | 10 | Whole-model graph, weights and generation validated against a separate oracle |
 | Two-model CUDA round-trip on hardware | 5 | Run `python -m benchmarks.progress --hardware` on a real NVIDIA GPU |
 | Measured device backend | 15 | GPU memory limits, async overlap and inference parity pass on hardware |
 | Concurrent model inference | 15 | Two distinct real LLMs decode under a shared budget |
@@ -24,14 +25,19 @@ only its named narrow gate; it does not prove the product works end to end.
 | Hardware parity and regression | 10 | Repeatable accuracy, throughput and failure benchmarks pass |
 
 The first seven gates are test driven. The narrow hardware round-trip gate
-counts only in a live GPU run; other gates remain unmet until implementations
-and acceptance tests are added to the report.
+counts only in a live GPU run. The tokenizer gate requires both local GGUF
+assets, supported metadata and exact encode/decode parity. Other gates remain
+unmet until implementations and acceptance tests are added to the report.
 The new task-aware gate is a distinct 5-point part of the previously unmet
 concurrent-inference milestone; earlier completed weights remain unchanged.
 The request-lifetime gate is a distinct 5-point part of the previously unmet
 KV-cache and serving milestone; earlier completed weights remain unchanged.
 Thus a healthy checkout reports **30% without a live GPU check**. A recorded
 run on the target GPU passed the two-block round-trip and reported **35%**.
+With both installed Qwen35 GGUF files and the committed independent oracle
+fixture, the tokenizer gate adds five points: **40%** if that run passes too.
+It is a split of the previously open 15-point reader/tokenizer gate; no
+points were awarded for selecting a smaller denominator or unverified work.
 The report also shows an unscored two-model CPU reference execution check:
 it covers verified file blocks, shared placement and routed tensor arithmetic
 in one run, but does not pass the full model reader or real-model inference
@@ -47,12 +53,27 @@ admission against a simulated device. A fifth check exercises the original
 byte-level BPE text path with two synthetic `gpt2`/`qwen2` vocabularies and
 an ASCII split oracle. A sixth check evaluates bounded F32, F16, Q4_0 and
 Q8_0 and IQ4_XS GGUF rows, including two independent synthetic files with numerical
-results, selective integrity checks and malformed-format cases. None of
-these checks establishes parity
-against a real model or decodes a complete language model.
+results, selective integrity checks and malformed-format cases. The separate
+real-row parity command and tokenizer gate cover only selected rows and text
+cases; neither decodes a complete language model.
 All six checks are visible without changing the default 30% score. A separate
 manual chunked CUDA smoke command also passed on the target GPU; see
 [hardware validation](HARDWARE_VALIDATION.md).
+For tokenizer evidence, run on the authorized host (replace both paths):
+
+```bash
+python -m benchmarks.progress --hardware \
+  --tokenizer-model-a /trusted/first.gguf \
+  --tokenizer-model-b /trusted/second.gguf
+```
+
+The committed 26-case fixture was recorded from an installed, independently
+built tokenizer library with both real model files and includes combining
+marks, Cyrillic, emoji, whitespace and explicitly allowed control tokens.
+We also tested 200 deterministic generated strings separately. This proves
+the bounded text path for those inputs; it is not an exhaustive tokenizer
+proof, a complete model reader or language-model decoding.
+
 The adapter in `plasma/cuda_device.py` passed a bounded round-trip with the
 real driver. On a real GPU,
 `python -m benchmarks.progress --hardware` runs the bounded round-trip
@@ -60,10 +81,11 @@ before it awards five points. A failed or unrun hardware test awards zero.
 This is a research and implementation rubric, not a percent of production
 readiness. Production readiness is **no** until the real-model gates pass.
 
-For each new gate, add its implementation, relevant acceptance tests and
-test patterns to `benchmarks/progress.py` together. The CI workflow is
+For each new gate, add its implementation and relevant acceptance tests or
+explicit model evidence to `benchmarks/progress.py` together. The CI workflow is
 configured to run the report after the full test suite. GitHub reported an
 account-level billing lock for an earlier run despite this public repository's
 free standard-runner usage (see `CI_INCIDENT.md`). Later runs still failed
-before any step. The reported 30% / hardware-conditional 35%
+before any step. The reported 30% / hardware-conditional 35% /
+hardware-and-two-model-conditional 40%
 are verified outside CI but not yet CI verified.

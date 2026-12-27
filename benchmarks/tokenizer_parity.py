@@ -37,7 +37,7 @@ def run(model_path: str | Path, cases_path: str | Path) -> dict:
                                                 for value in allowed):
             raise ValueError(f"invalid special token list in case {total}")
         actual = codec.encode(case["text"], allowed_special=frozenset(allowed))
-        if actual != tuple(case["ids"]):
+        if actual != tuple(case["ids"]) or codec.decode(actual) != case["text"]:
             mismatches.append(total)
     if total == 0:
         raise ValueError("no tokenizer parity cases")

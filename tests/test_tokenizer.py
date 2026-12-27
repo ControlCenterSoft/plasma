@@ -57,6 +57,17 @@ class TokenizerTests(unittest.TestCase):
         self.assertEqual(codec.encode(""), ())
         self.assertEqual(codec.decode(()), "")
 
+    def test_explicit_qwen35_keeps_marks_and_decomposed_unicode(self):
+        codec = ByteBPETokenizer(inventory(pre="qwen35"))
+        self.assertEqual(list(_qwen2_pieces("a\u0301b !c", include_marks=True)),
+                         ["a\u0301b", " !", "c"])
+        self.assertEqual(list(_qwen2_pieces("a\u0301b")), ["a", "\u0301b"])
+        for value in ("a\u0301b", "e\u0301", "́abc", "Привет", "👨‍💻"):
+            self.assertEqual(codec.decode(codec.encode(value)), value)
+        self.assertNotEqual(codec.encode("e\u0301"), codec.encode("é"))
+        self.assertEqual(codec.encode("hello 123 !a"),
+                         ByteBPETokenizer(inventory()).encode("hello 123 !a"))
+
     def test_special_tokens_require_explicit_permission(self):
         codec = ByteBPETokenizer(inventory())
         eos = len(inventory().tokens) - 1

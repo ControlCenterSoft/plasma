@@ -28,6 +28,15 @@ class ProgressEvidenceTests(unittest.TestCase):
                                                                "models": 2}):
             self.assertEqual(report(hardware=True)["milestone_percent"], 35)
 
+    def test_tokenizer_evidence_requires_two_distinct_real_files(self):
+        duplicate = report(tokenizer_models=("/missing/model.gguf", "/missing/model.gguf"))
+        self.assertEqual(duplicate["milestone_percent"], 30)
+        self.assertEqual(duplicate["tokenizer_evidence"]["reason"],
+                         "two distinct model files are required")
+        missing = report(tokenizer_models=("/missing/one.gguf", "/missing/two.gguf"))
+        self.assertEqual(missing["milestone_percent"], 30)
+        self.assertEqual(missing["tokenizer_evidence"]["reason"], "FileNotFoundError")
+
 
 if __name__ == "__main__":
     unittest.main()
