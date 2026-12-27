@@ -223,3 +223,24 @@ It does not prove that every output row is zero. Only CPU arithmetic ran;
 the probe has no genuine final hidden state, full-vocabulary scores,
 independent real-checkpoint oracle or generated token. See
 [final-head limits](QWEN35_HEAD.md).
+
+## Two-model CUDA F32 arithmetic probe — 2026-12-28
+
+The exact published source at `cd351c389ca21808b8b898500c45b0586696e2b3`
+passed **293/293** tests locally and on the authorized RTX 2080 Ti host via
+MGM. On the host, `nvcc` compiled the original F32 kernel from this archive.
+The separate real-router probe held two verified layer-0 router rows (69
+from the first file, 102 from the second) together in a **16,384-byte shared
+logical RAM pool**. It CPU-decoded and converted each row to F32, then
+submitted one row and a synthetic vector per independent CUDA stream.
+
+The independent CPU sums were approximately **1.6253987700** and
+**-0.2304277556**; the GPU results were **1.6253988743** and
+**-0.2304278314**, absolute differences **1.04e-7** and **7.58e-8**.
+Both selected router rows are nonzero. This does not overturn earlier zero
+observations in other sampled tensors of the second checkpoint. No physical
+stream overlap was measured. It is not a quantized GPU layer, a whole-model
+RAM/VRAM migration, full inference, or token generation. See
+[CUDA arithmetic limits](GPU_F32_PROBE.md).
+The recomputed hardware plus two-tokenizer report stayed at **40/100**,
+`production_ready=false`, with **18/18** narrow unscored checks passing.
