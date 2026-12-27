@@ -2,7 +2,9 @@
 
 import hashlib
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from plasma.multimodel import ModelBlock, ModelPool
@@ -111,6 +113,87 @@ class StreamingTests(unittest.TestCase):
             self.assertTrue(all(entry.pins == 0 for entry in pool._entries.values()))
             pool.ledger.check()
         self.assertFalse(device.live)
+
+    def test_next_two_model_reads_start_before_current_window_releases(self):
+        a = (self.block("a", 0), self.block("a", 1))
+        b = (self.block("b", 0), self.block("b", 1))
+        next_started = threading.Event()
+        continue_next = threading.Event()
+        device = Device()
+        with ModelPool(16, 4, device, workers=2) as pool:
+            original = pool._loader._read
+
+            def paused_next_read(block):
+                if block.path in (a[1].path, b[1].path):
+                    next_started.set()
+                    if not continue_next.wait(3):
+                        raise TimeoutError("test did not release lookahead")
+                return original(block)
+
+            pool._loader._read = paused_next_read
+            try:
+                with stream_model_windows(pool, self.sequences(a, b)) as windows:
+                    first = next(windows)
+                    self.assertTrue(next_started.wait(3))
+                    self.assertEqual(first.index, 0)
+                    self.assertTrue(all(pool._entries[(model, "step-0")].pins
+                                        for model in ("a", "b")))
+                    continue_next.set()
+                    second = next(windows)
+                    self.assertEqual((second.index, second.prefetched_blocks), (1, 2))
+                    self.assertEqual(len(second.session.blocks), 2)
+            finally:
+                continue_next.set()
+            self.assertTrue(all(entry.pins == 0 for entry in pool._entries.values()))
+            pool.ledger.check()
+        self.assertFalse(device.live)
+
+    def test_failed_lookahead_does_not_expose_next_window(self):
+        a = (self.block("a", 0), self.block("a", 1))
+        b = (self.block("b", 0), self.block("b", 1, corrupt=True))
+        device = Device()
+        with ModelPool(16, 4, device) as pool:
+            with self.assertRaisesRegex(ValueError, "integrity"):
+                with stream_model_windows(pool, self.sequences(a, b)) as windows:
+                    first = next(windows)
+                    self.assertEqual(first.index, 0)
+                    next(windows)
+            self.assertTrue(all(entry.pins == 0 for entry in pool._entries.values()))
+            pool.ledger.check()
+        self.assertFalse(device.live)
+
+    def test_waiting_prefetch_does_not_lock_unrelated_admission(self):
+        a = (self.block("a", 0), self.block("a", 1))
+        b = (self.block("b", 0), self.block("b", 1))
+        third = self.block("c", 0)
+        started = threading.Event()
+        release = threading.Event()
+        with ModelPool(24, 4, Device(), workers=2) as pool:
+            original = pool._loader._read
+
+            def paused(block):
+                if block.path in (a[1].path, b[1].path):
+                    started.set()
+                    if not release.wait(3):
+                        raise TimeoutError("test did not release lookahead")
+                return original(block)
+
+            pool._loader._read = paused
+            try:
+                with stream_model_windows(pool, self.sequences(a, b)) as windows:
+                    next(windows)
+                    self.assertTrue(started.wait(3))
+                    with ThreadPoolExecutor(max_workers=2) as workers:
+                        advancing = workers.submit(next, windows)
+                        admitted = workers.submit(pool.stage, third, False)
+                        queued = admitted.result(timeout=1)
+                        self.assertFalse(advancing.done())
+                        release.set()
+                        self.assertEqual(advancing.result(timeout=3).prefetched_blocks, 2)
+                        queued.result(timeout=3)
+            finally:
+                release.set()
+            pool.ledger.check()
 
 
 if __name__ == "__main__":

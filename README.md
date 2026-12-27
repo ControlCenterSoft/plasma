@@ -81,7 +81,9 @@ See [GGUF numerical reference](docs/GGUF_MATRIX.md) for the supported matrix typ
 See [whole-model capacity preflight](docs/MODEL_CAPACITY.md) for an honest
 read-only lower bound before attempting to place two or more GGUF checkpoints.
 See [bounded weight windows](docs/STREAMING.md) for a request-scoped path
-through multiple model blocks when their total exceeds RAM plus VRAM.
+through multiple model blocks when their total exceeds RAM plus VRAM. It can
+prefetch the next window's verified host bytes within spare logical RAM;
+this does not perform GPU inference or generate tokens.
 The optional `python -m benchmarks.real_gguf_rows` command verifies two
 selected rows from separate local GGUF files, with GPU transfer/readback when
 `--hardware` is supplied. With `--hardware --tier-switch`, it keeps one row

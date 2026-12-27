@@ -20,10 +20,23 @@ groups when the host lease occupies part of RAM. Oversized streamed device
 blocks retain their existing bounded chunk path. The file reads may overlap;
 CUDA uploads remain synchronous and can serialize inside the adapter.
 
+With `prefetch_next=True` (the default), a window starts verified host reads
+for **both models' next blocks** while the current window remains leased,
+provided their combined size fits currently free logical RAM. The reads are
+pinned and handed to the next window under one admission lock. A failed
+digest prevents that next window from being exposed; exiting early drains
+pending reads and releases their pins. A caller can disable lookahead with
+`prefetch_next=False`. When there is insufficient spare RAM, the scheduler
+skips the lookahead and continues with bounded sequential admission. Other
+requests are not blocked by the wait for speculative I/O, but a pinned
+prefetch temporarily consumes RAM and may delay their admission. This is
+host-file prefetch, not asynchronous GPU upload.
+
 The optional `python -m benchmarks.real_stream_windows first.gguf tensor-a
-second.gguf tensor-b` probe selects two rows per real model. It checks two
-successive windows, digest integrity and CPU coefficient arithmetic with
-task-dependent RAM/VRAM placement. It neither stages entire models nor
-executes an LLM forward pass. There is no future-window prefetch while the
-current window is active, and no KV-cache, GPU inference kernel or token
-generation. This implementation is an unscored step toward bounded streaming.
+second.gguf tensor-b` probe selects three distinct rows per real model. It
+checks three successive windows, digest integrity, CPU coefficient arithmetic,
+two-model host prefetch and task-dependent RAM/VRAM placement. The selected
+six rows together exceed the probe's combined simultaneous memory budget.
+It neither stages entire models nor executes an LLM forward pass. There is
+no KV-cache, GPU inference kernel or token generation. This implementation
+is an unscored step toward bounded streaming.

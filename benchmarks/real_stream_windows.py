@@ -1,6 +1,6 @@
 """Read-only two-checkpoint probe of bounded task-aware weight windows.
 
-Two distinct rows from each real GGUF are staged over two windows. This
+Three distinct rows from each real GGUF are staged over three windows. This
 checks byte integrity, tier changes and CPU arithmetic, not LLM inference.
 """
 
@@ -29,25 +29,26 @@ def run(file_a: str, tensor_a: str, file_b: str, tensor_b: str,
     tensors = (tensor_a, tensor_b)
     first_rows = (first_row_a, first_row_b)
     matrices = tuple(tuple(matrix_rows_from_index(index, model, tensor, row + step, 1)
-                           for step in range(2))
+                           for step in range(3))
                      for index, model, tensor, row in zip(
                          (read_gguf_index(path) for path in paths),
                          ("model-a", "model-b"), tensors, first_rows))
-    budget = max(matrix.block.size for rows in matrices for matrix in rows)
+    gpu_budget = max(matrix.block.size for rows in matrices for matrix in rows)
+    ram_budget = 3 * gpu_budget
     sequences = tuple(ModelSequence(model, tuple((Demand(matrix.block,
-                            10.0 if model == ("model-a" if step == 0 else "model-b")
+                            10.0 if model == ("model-b" if step == 1 else "model-a")
                             else 1.0),) for step, matrix in enumerate(rows)))
                       for model, rows in zip(("model-a", "model-b"), matrices))
     transitions = []
     with CudaDeviceAdapter() as device:
         free, _ = device.memory_info()
-        if free < budget + 16 * 1024 * 1024:
+        if free < gpu_budget + 16 * 1024 * 1024:
             raise BufferError("insufficient free VRAM for bounded stream probe")
-        with ModelPool(budget, budget, device,
+        with ModelPool(ram_budget, gpu_budget, device,
                        gpu_headroom_bytes=16 * 1024 * 1024) as pool:
             with stream_model_windows(pool, sequences) as windows:
                 for window in windows:
-                    hot = "model-a" if window.index == 0 else "model-b"
+                    hot = "model-b" if window.index == 1 else "model-a"
                     hot_matrix = matrices[0 if hot == "model-a" else 1][window.index]
                     if window.session.placement.actual_gpu != (
                             (hot, hot_matrix.block.name),):
@@ -74,12 +75,20 @@ def run(file_a: str, tensor_a: str, file_b: str, tensor_b: str,
                             raise AssertionError("real GGUF row differs from coefficient oracle")
                     transitions.append({"window": window.index,
                                         "gpu_model": hot,
+                                        "prefetched_blocks": window.prefetched_blocks,
                                         "ram_bytes": pool.ledger.used("ram"),
                                         "gpu_bytes": pool.ledger.used("gpu")})
                     pool.ledger.check()
         if device.allocated_bytes:
             raise AssertionError("stream probe leaked a GPU allocation")
-    return {"models": 2, "verified_windows": 2, "selected_rows_verified": 4,
+    total_selected_bytes = sum(matrix.block.size for rows in matrices for matrix in rows)
+    if total_selected_bytes <= ram_budget + gpu_budget:
+        raise AssertionError("stream probe did not exceed simultaneous memory budget")
+    if any(item["prefetched_blocks"] != 2 for item in transitions[1:]):
+        raise AssertionError("next model rows were not prefetched under spare RAM")
+    return {"models": 2, "verified_windows": 3, "selected_rows_verified": 6,
+            "selected_bytes": total_selected_bytes,
+            "ram_budget_bytes": ram_budget, "gpu_budget_bytes": gpu_budget,
             "full_model_inference": False, "transitions": transitions}
 
 
