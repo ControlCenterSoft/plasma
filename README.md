@@ -100,6 +100,8 @@ See [bounded router logits](docs/GGUF_ROUTER.md) for multi-checkpoint top-k
 selection and its numerical and architectural limits.
 See [bounded MoE subgraph](docs/QWEN35_MOE.md) for selected and shared expert
 aggregation, numerical tests and its remaining real-checkpoint oracle gap.
+See [expert payload health](docs/GGUF_HEALTH.md) for a bounded, verified
+read-only diagnostic of provably zero selected-expert tensors.
 See [whole-model capacity preflight](docs/MODEL_CAPACITY.md) for an honest
 read-only lower bound before attempting to place two or more GGUF checkpoints.
 See [qwen35moe structural inventory](docs/QWEN35_MANIFEST.md) for a complete
