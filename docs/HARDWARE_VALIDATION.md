@@ -307,3 +307,26 @@ was not measured and no model was made active. See
 [resident-row limits](GPU_RESIDENT_ROWS.md).
 The recomputed hardware plus two-tokenizer report stayed at **40/100**,
 `production_ready=false`, with **20/20** additional unscored checks.
+
+## Task-aware RAM/GPU selected-row switch — 2026-12-28
+
+The exact source at `92bf293292000435b45fc7a96fe266deb1a6f14e`
+passed **300/300** tests locally and on the RTX 2080 Ti host via MGM.
+The freshly compiled CUDA library passed both the prior two-GPU-row
+probe and a new priority switch with the same two verified GGUF files.
+The new path accepts one GPU-resident row when the shared GPU budget cannot
+hold both. With **3,264 selected bytes in RAM** and a **2,176-byte VRAM
+row budget**, the first request put model A's 2,176-byte Q8_0 row in VRAM
+and left model B's 1,088-byte IQ4_XS row RAM-only. After that lease ended,
+the reversed demand put model B in VRAM and left model A RAM-only.
+
+The hot model's CPU/GPU values were **0.1909885309 / 0.1909885705** in
+the first phase and **0.1503827143 / 0.1503827125** in the second, with
+absolute differences **3.96e-8** and **1.82e-9**. Each cold row remained
+CPU-readable and finite. The device reported **two uploads**, one per hot
+row, and no retained row allocations after the pool closed. This shows a
+task-driven row placement change between request leases. It does not
+move an actively pinned model, stream full weights, measure transfer
+latency/overlap, run a whole LLM or generate tokens.
+The recomputed hardware plus two-tokenizer report stayed at **40/100**,
+`production_ready=false`, with **20/20** unscored checks.
