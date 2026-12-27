@@ -42,6 +42,55 @@ class GGUFMatrix:
         if self.cols % elements or self.block.size != self.rows * self.cols // elements * width:
             raise ValueError("invalid GGUF matrix block layout")
 
+    def row_values(self, resident: Resident) -> tuple[float, ...]:
+        """Decode one verified row for a bounded token embedding lookup.
+
+        Only encodings with an independently exercised scalar path are
+        accepted here. No full tensor or extra dequantized matrix is kept.
+        """
+        if self.rows != 1 or self.type_code not in (0, 1, 2, 8, 23):
+            raise ValueError("unsupported single-row GGUF decoding")
+        data = resident.data
+        if data is None or len(data) != self.block.size:
+            raise RuntimeError("verified host row bytes unavailable")
+        values = [0.0] * self.cols
+        if self.type_code in (0, 1):
+            width, code = (4, "f") if self.type_code == 0 else (2, "e")
+            for col in range(self.cols):
+                values[col] = unpack_from("<" + code, data, col * width)[0]
+        elif self.type_code == 2:
+            for block in range(self.cols // 32):
+                position = block * 18
+                scale = unpack_from("<e", data, position)[0]
+                for lane in range(16):
+                    packed = data[position + 2 + lane]
+                    values[block * 32 + lane] = scale * ((packed & 15) - 8)
+                    values[block * 32 + lane + 16] = scale * ((packed >> 4) - 8)
+        elif self.type_code == 8:
+            for block in range(self.cols // 32):
+                position = block * 34
+                scale = unpack_from("<e", data, position)[0]
+                for lane in range(32):
+                    values[block * 32 + lane] = scale * unpack_from(
+                        "<b", data, position + 2 + lane)[0]
+        else:
+            for block in range(self.cols // 256):
+                position = block * 136
+                base, upper = unpack_from("<eH", data, position)
+                for group in range(8):
+                    lower = data[position + 4 + group // 2]
+                    lower = (lower >> (4 * (group % 2))) & 15
+                    high = (upper >> (2 * group)) & 3
+                    scale = base * (((high << 4) | lower) - 32)
+                    start = block * 256 + group * 32
+                    for lane in range(16):
+                        packed = data[position + 8 + group * 16 + lane]
+                        values[start + lane] = scale * _IQ4_GRID[packed & 15]
+                        values[start + lane + 16] = scale * _IQ4_GRID[packed >> 4]
+        if any(not isfinite(value) for value in values):
+            raise ValueError("nonfinite GGUF embedding value")
+        return tuple(values)
+
     def matvec(self, resident: Resident, vector: tuple[float, ...]) -> tuple[float, ...]:
         """Evaluate a bounded known-encoding matrix against a finite vector."""
         if (len(vector) != self.cols or

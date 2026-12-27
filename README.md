@@ -62,7 +62,9 @@ optional diagnostic sends each model's top ID to the selected-expert CPU
 path. A separate bounded CPU reference now applies normalized top-k weights,
 evaluates each selected expert and adds a sigmoid-gated shared expert for
 two or more files. It is one feed-forward subgraph; recurrent state,
-attention, residuals and token generation remain to be implemented.
+attention, the preceding attention residual and token generation remain to be
+implemented. A separate bounded CPU phase adds the post-attention MoE
+residual for externally supplied vectors.
 An optional tiered request path can release a verified GPU block's host copy,
 so two models can fit across RAM and VRAM even when their combined blocks do
 not fit RAM alone. A synthetic two-block chunked transfer passed on the GPU;
@@ -102,6 +104,8 @@ See [bounded MoE subgraph](docs/QWEN35_MOE.md) for selected and shared expert
 aggregation, numerical tests and its remaining real-checkpoint oracle gap.
 See [post-MoE residual](docs/QWEN35_RESIDUAL.md) for verified RMS norm
 weights and the residual addition around that bounded CPU subgraph.
+See [token embedding lookup](docs/QWEN35_EMBEDDING.md) for two or more
+independent text-to-vector reads under a shared, bounded RAM budget.
 See [expert payload health](docs/GGUF_HEALTH.md) for a bounded, verified
 read-only diagnostic of provably zero selected-expert tensors.
 See [whole-model capacity preflight](docs/MODEL_CAPACITY.md) for an honest
