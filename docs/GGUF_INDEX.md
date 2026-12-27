@@ -34,9 +34,9 @@ geometry follows the public ggml type-size specification. For these encodings,
 `index.block_rows(model, tensor_name, first_row, row_count)` hashes only the
 selected whole 2D rows, up to 64 MiB per selection; it rejects unaligned
 quantized rows. This avoids reading an entire large weight tensor just to
-evaluate one row. The bounded CPU reference can evaluate only F32, F16, Q4_0,
-Q8_0 and IQ4_XS rows from verified host bytes; Q5_K and Q6_K remain staging
-formats without arithmetic support. See [GGUF numerical reference](GGUF_MATRIX.md).
+evaluate one row. The bounded CPU reference can evaluate F32, F16, Q4_0,
+Q8_0, Q5_K, Q6_K and IQ4_XS rows from verified host bytes. See
+[GGUF numerical reference](GGUF_MATRIX.md).
 Other tensor encodings are indexed as opaque spans up to the next aligned
 tensor or file end.
 An opaque span may include alignment padding. Plasma can stage these bytes,

@@ -4,7 +4,8 @@
 rows from an exact 3D GGUF tensor. Its dimensions are (input columns,
 output rows per expert, expert slots). It hashes just the selected slice;
 `ModelPool` verifies the digest again when it reads the file. The original
-bounded CPU matrix reference supports F32, F16, Q4_0, Q8_0 and IQ4_XS.
+bounded CPU matrix reference supports F32, F16, Q4_0, Q8_0, Q5_K, Q6_K
+and IQ4_XS.
 Unknown or unsupported encodings fail before the subgraph starts hashing
 the selected rows. Each matrix window has at most 4096 elements.
 
@@ -33,8 +34,16 @@ This does not establish whether the file is faulty or whether its weights
 are intentionally sparse. The selected tensors are read only. The probe
 reports the zero output as a degenerate selected expert, so it cannot serve
 as a two-checkpoint numerical parity oracle. In the first five layers of
-that checkpoint the expert down tensor is Q5_K, which this CPU reference
-currently indexes but does not decode.
+that checkpoint the expert down tensor is Q5_K. The new bounded CPU decoder
+can execute one of these selected experts; the layer-0 probe with expert 155
+in the second file traversed another 512 windows and 5,177,344 selected
+bytes. Its gate and up activations were nonzero, while its final output was
+zero. The selected down matrix had zero quantization scales across the
+inspected expert. This observation does not establish a general cause for
+all experts or layers. A separate nonzero Q5_K shared-expert row and a
+nonzero Q6_K output row matched an installed independent decoder on sampled
+coefficients and dot products. The synthetic two-file tests include
+nonzero Q5_K and Q6_K down-matrix outputs.
 
 The separate `benchmarks.real_expert_rows` command verifies a task-priority
 RAM/VRAM switch for one selected row from each real file on a CUDA device.

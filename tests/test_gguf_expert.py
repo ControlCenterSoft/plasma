@@ -4,7 +4,7 @@ import math
 import tempfile
 import unittest
 from pathlib import Path
-from struct import pack
+from struct import pack, pack_into
 
 from plasma.gguf_expert import execute_selected_experts
 from plasma.gguf_index import read_gguf_index
@@ -65,7 +65,7 @@ class GGUFExpertTests(unittest.TestCase):
                                          ((1.0, 2.0), (1.0, 2.0)), 0)
 
     def test_unsupported_expert_encoding_rejected_before_window_hashing(self):
-        # A Q5_K down matrix is indexable, but this CPU reference cannot decode it.
+        # An opaque down matrix cannot be decoded by the CPU reference.
         gate = pack("<256f", *([0.0] * 256))
         with tempfile.TemporaryDirectory() as folder:
             indexes = []
@@ -74,12 +74,43 @@ class GGUFExpertTests(unittest.TestCase):
                 path.write_bytes(_gguf([
                     ("blk.0.ffn_gate_exps.weight", (1, 256, 1), 0, gate),
                     ("blk.0.ffn_up_exps.weight", (1, 256, 1), 0, gate),
-                    ("blk.0.ffn_down_exps.weight", (256, 1, 1), 13, bytes(176)),
+                    ("blk.0.ffn_down_exps.weight", (256, 1, 1), 3, bytes(176)),
                 ]))
                 indexes.append(read_gguf_index(path))
             with self.assertRaisesRegex(ValueError, "unsupported selected expert encoding"):
                 execute_selected_experts(tuple(indexes), (0, 0),
                                          ((1.0,), (1.0,)), 0)
+
+    def test_selected_q5_and_q6_down_matrices_with_nonzero_hidden_values(self):
+        q5 = bytearray(176)
+        pack_into("<ee", q5, 0, 1.0, 0.0)
+        q5[4], q5[48] = 1, 1  # group 0 scale=1, first quant=1
+        q6 = bytearray(210)
+        pack_into("<e", q6, 208, 1.0)
+        q6[192], q6[0], q6[128] = 1, 15, 2  # 47 - 32 = 15
+        with tempfile.TemporaryDirectory() as folder:
+            indexes = []
+            for name, kind, payload, activation, up in (
+                    ("q5", 13, q5, 1.0, 2.0),
+                    ("q6", 14, q6, 2.0, 1.0)):
+                gate = pack("<256f", activation, *([0.0] * 255))
+                upper = pack("<256f", up, *([0.0] * 255))
+                path = Path(folder) / f"{name}.gguf"
+                path.write_bytes(_gguf([
+                    ("blk.0.ffn_gate_exps.weight", (1, 256, 1), 0, gate),
+                    ("blk.0.ffn_up_exps.weight", (1, 256, 1), 0, upper),
+                    ("blk.0.ffn_down_exps.weight", (256, 1, 1), kind,
+                     bytes(payload)),
+                ]))
+                indexes.append(read_gguf_index(path))
+            result = execute_selected_experts(tuple(indexes), (0, 0),
+                                              ((1.0,), (1.0,)), 0)
+        self.assertEqual((result.windows, result.verified_bytes), (2, 4482))
+        self.assertEqual(result.hidden_nonzero, (1, 1))
+        self.assertAlmostEqual(result.outputs[0][0],
+                               2.0 / (1.0 + math.exp(-1.0)), places=6)
+        self.assertAlmostEqual(result.outputs[1][0],
+                               30.0 / (1.0 + math.exp(-2.0)), places=6)
 
 
 if __name__ == "__main__":

@@ -28,8 +28,9 @@ No paired layer exceeded the *sum* of those free budgets; that is only a
 necessary size bound, not proof it can be placed or executed.
 
 The first file's tensor encodings were F32 and Q8_0. The second also contains
-Q5_K and Q6_K. Current Plasma CPU row arithmetic does not handle Q5_K or
-Q6_K, and its bounded 2D row path does not execute the 3D expert tensors.
+Q5_K and Q6_K. Bounded CPU row arithmetic now handles these formats and can
+walk one selected 3D expert subgraph per file. It still cannot run the
+complete model graph, automatic expert routing or token generation.
 The complete 10-point reader gate requires a forward graph, all needed
 weight decoding and generated-token parity with a separate oracle. The
 15-point concurrent inference gate additionally needs two real models

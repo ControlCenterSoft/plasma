@@ -15,6 +15,7 @@ from .multimodel import ModelBlock, Resident
 
 
 MAX_MATRIX_ELEMENTS = 4096
+SUPPORTED_CPU_TYPES = frozenset((0, 1, 2, 8, 13, 14, 23))
 # IQ4_XS has a fixed nonlinear 4-bit grid shared by its 32-value groups.
 _IQ4_GRID = (-127, -104, -83, -65, -49, -35, -22, -10,
              1, 13, 25, 38, 53, 69, 89, 113)
@@ -33,7 +34,8 @@ class GGUFMatrix:
                 or self.rows * self.cols > MAX_MATRIX_ELEMENTS):
             raise ValueError("invalid bounded GGUF matrix shape")
         geometry = {0: (1, 4), 1: (1, 2), 2: (32, 18),
-                    8: (32, 34), 23: (256, 136)}.get(self.type_code)
+                    8: (32, 34), 13: (256, 176), 14: (256, 210),
+                    23: (256, 136)}.get(self.type_code)
         if geometry is None:
             raise ValueError("unsupported GGUF matrix type")
         elements, width = geometry
@@ -97,6 +99,64 @@ class GGUFMatrix:
                 if not isfinite(result):
                     raise ValueError("nonfinite GGUF output")
                 output.append(result)
+        elif self.type_code == 13:
+            blocks_per_row = self.cols // 256
+            for row in range(self.rows):
+                result = 0.0
+                for block in range(blocks_per_row):
+                    position = (row * blocks_per_row + block) * 176
+                    delta, minimum = unpack_from("<ee", data, position)
+                    if not isfinite(delta) or not isfinite(minimum):
+                        raise ValueError("nonfinite GGUF quantization scale")
+                    # Eight groups of 32; the 12-byte table packs two
+                    # six-bit coefficients per group (scale and minimum).
+                    for group in range(8):
+                        if group < 4:
+                            scale = data[position + 4 + group] & 63
+                            offset = data[position + 8 + group] & 63
+                        else:
+                            suffix = group - 4
+                            scale = ((data[position + 12 + suffix] & 15) |
+                                     ((data[position + 4 + suffix] >> 6) << 4))
+                            offset = ((data[position + 12 + suffix] >> 4) |
+                                      ((data[position + 8 + suffix] >> 6) << 4))
+                        for lane in range(32):
+                            packed = data[position + 48 + (group // 2) * 32 + lane]
+                            low = (packed >> (4 * (group % 2))) & 15
+                            high = (data[position + 16 + lane] >> group) & 1
+                            weight = delta * scale * (low | (high << 4)) - minimum * offset
+                            result += weight * vector[block * 256 + group * 32 + lane]
+                if not isfinite(result):
+                    raise ValueError("nonfinite GGUF output")
+                output.append(result)
+        elif self.type_code == 14:
+            blocks_per_row = self.cols // 256
+            for row in range(self.rows):
+                result = 0.0
+                for block in range(blocks_per_row):
+                    position = (row * blocks_per_row + block) * 210
+                    delta = unpack_from("<e", data, position + 208)[0]
+                    if not isfinite(delta):
+                        raise ValueError("nonfinite GGUF quantization scale")
+                    # Eight groups of 32. Each contains two signed 16-value
+                    # subscales; low nibbles and high two-bit fields are
+                    # stored in separate byte planes.
+                    for group in range(8):
+                        scale_left = data[position + 192 + 2 * group]
+                        scale_right = data[position + 193 + 2 * group]
+                        scales = (scale_left if scale_left < 128 else scale_left - 256,
+                                  scale_right if scale_right < 128 else scale_right - 256)
+                        for lane in range(32):
+                            packed = data[position + (group // 4) * 64 +
+                                          (group % 2) * 32 + lane]
+                            low = (packed >> (4 * ((group % 4) // 2))) & 15
+                            high = (data[position + 128 + (group // 4) * 32 + lane]
+                                    >> (2 * (group % 4))) & 3
+                            weight = delta * scales[lane // 16] * ((low | (high << 4)) - 32)
+                            result += weight * vector[block * 256 + group * 32 + lane]
+                if not isfinite(result):
+                    raise ValueError("nonfinite GGUF output")
+                output.append(result)
         elif self.type_code == 23:
             blocks_per_row = self.cols // 256
             for row in range(self.rows):
@@ -129,14 +189,15 @@ class GGUFMatrix:
 def matrix_from_index(index: GGUFIndex, model: str, tensor_name: str) -> GGUFMatrix:
     """Select a small 2D tensor; index.block hashes its exact file payload."""
     tensor = next((item for item in index.tensors if item.name == tensor_name), None)
-    if tensor is None or tensor.type_code not in (0, 1, 2, 8, 23):
+    if tensor is None or tensor.type_code not in SUPPORTED_CPU_TYPES:
         raise ValueError("unsupported GGUF matrix tensor")
     if len(tensor.dimensions) != 2 or not tensor.exact_payload_size:
         raise ValueError("GGUF matrix requires exact 2D payload")
     cols, rows = tensor.dimensions
     if rows * cols > MAX_MATRIX_ELEMENTS:
         raise ValueError("GGUF CPU reference matrix exceeds bound")
-    if tensor.type_code in (2, 8, 23) and cols % (256 if tensor.type_code == 23 else 32):
+    if tensor.type_code in (2, 8, 13, 14, 23) and cols % (
+            256 if tensor.type_code in (13, 14, 23) else 32):
         raise ValueError("quantized row is not block aligned")
     return GGUFMatrix(index.block(model, tensor_name), rows, cols, tensor.type_code)
 
@@ -145,7 +206,7 @@ def matrix_rows_from_index(index: GGUFIndex, model: str, tensor_name: str,
                            first_row: int, row_count: int) -> GGUFMatrix:
     """Evaluate selected rows of a large tensor without staging it all."""
     tensor = next((item for item in index.tensors if item.name == tensor_name), None)
-    if tensor is None or tensor.type_code not in (0, 1, 2, 8, 23):
+    if tensor is None or tensor.type_code not in SUPPORTED_CPU_TYPES:
         raise ValueError("unsupported GGUF matrix tensor")
     if len(tensor.dimensions) != 2 or not tensor.exact_payload_size:
         raise ValueError("GGUF matrix requires exact 2D payload")
@@ -161,7 +222,7 @@ def matrix_expert_rows_from_index(index: GGUFIndex, model: str, tensor_name: str
                                   row_count: int) -> GGUFMatrix:
     """Evaluate bounded rows from one expert of a 3D GGUF tensor."""
     tensor = next((item for item in index.tensors if item.name == tensor_name), None)
-    if tensor is None or tensor.type_code not in (0, 1, 2, 8, 23):
+    if tensor is None or tensor.type_code not in SUPPORTED_CPU_TYPES:
         raise ValueError("unsupported GGUF expert matrix type")
     if len(tensor.dimensions) != 3 or not tensor.exact_payload_size:
         raise ValueError("GGUF expert matrix requires exact 3D payload")

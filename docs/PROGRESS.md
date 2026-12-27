@@ -51,8 +51,8 @@ a failed block rolls back the new group. It also checks overlap with a host
 read when RAM allows, sequential fallback, and conservative VRAM telemetry
 admission against a simulated device. A fifth check exercises the original
 byte-level BPE text path with two synthetic `gpt2`/`qwen2` vocabularies and
-an ASCII split oracle. A sixth check evaluates bounded F32, F16, Q4_0 and
-Q8_0 and IQ4_XS GGUF rows, including two independent synthetic files with numerical
+an ASCII split oracle. A sixth check evaluates bounded F32, F16, Q4_0,
+Q8_0, Q5_K, Q6_K and IQ4_XS GGUF rows, including independent synthetic files with numerical
 results, selective integrity checks and malformed-format cases. A seventh
 check inspects two or more whole GGUF tensor directories to find a lower
 bound on RAM/VRAM shortfall without loading the complete weights. An eighth

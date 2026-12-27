@@ -69,3 +69,17 @@ See [selected expert execution](GGUF_EXPERT.md) for precise limitations.
 These are research probes, not a whole-model decode or a physical overlap
 measurement. The target GPU was used for the row placement check, whereas
 the complete selected-expert arithmetic ran on CPU.
+
+## K-quant CPU parity candidate — 2026-12-27
+
+With a temporary original Q5_K/Q6_K CPU decoder candidate, a separate
+installed ggml decoder checked real rows in the second GGUF checkpoint.
+The nonzero Q5_K shared-expert down row matched 113 sampled basis weights
+and a dense dot product; the nonzero Q6_K output row matched 125 sampled
+basis weights and a dense dot product. No mismatch was observed under
+relative and absolute tolerances of 1e-5 for basis weights and 1e-4 for
+dense products. Additional zero rows matched but provide weak evidence.
+This compares bounded rows on CPU, not a complete inference result. The
+layer-0 selected-expert probe also executed both files through 512 windows
+and 5,177,344 verified bytes; the second file's selected gate/up activations
+were nonzero, but its final down output was zero.

@@ -1,7 +1,8 @@
 # Bounded GGUF numerical reference
 
 `plasma.gguf_matrix.matrix_from_index` selects one verified, two-dimensional
-F32, F16, Q4_0, Q8_0 or IQ4_XS tensor from the independent GGUF v3 index.
+F32, F16, Q4_0, Q8_0, Q5_K, Q6_K or IQ4_XS tensor from the independent
+GGUF v3 index.
 `matrix_rows_from_index` selects whole rows of a larger tensor without hashing
 or staging the other rows. The shape uses GGUF's first dimension as columns
 and second as rows. At most 4096 evaluated elements are accepted.
@@ -20,6 +21,17 @@ scale, eight signed 6-bit subscales split across low and high fields, and
 128 bytes of packed 4-bit indices into a fixed nonlinear 16-value grid.
 Each group of 32 values uses one subscale. The CPU reference reads the packed
 bytes directly and never expands a whole large checkpoint tensor.
+Q5_K uses 256 values in 176 bytes: two F16 super-scales, twelve packed
+six-bit group scales and minima, 32 high-bit bytes and 128 low-nibble bytes.
+Q6_K uses 256 values in 210 bytes: 128 low-nibble bytes, 64 two-bit bytes,
+16 signed subscales and one F16 super-scale. Both are decoded only for
+selected, verified rows. The [upstream type layout](https://github.com/ggml-org/ggml/blob/master/src/ggml-common.h)
+defines the packed fields; the implementation and hand-derived test values
+are independently written. A read-only check on two nonzero installed rows
+compared 113 Q5_K and 125 Q6_K sampled basis coefficients, plus one dense
+dot product per format,
+against the separately installed ggml decoder with no mismatches. Zero rows
+were also checked but are not used as evidence of nontrivial numeric parity.
 The public [GGUF format specification](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md)
 defines the type code; the implementation and test values here are original.
 

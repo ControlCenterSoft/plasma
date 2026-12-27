@@ -90,8 +90,56 @@ class GGUFMatrixTests(unittest.TestCase):
                 "model", "dense", 0, 0, 1)
         with self.assertRaisesRegex(ValueError, "unsupported"):
             matrix_expert_rows_from_index(read_gguf_index(self.write(
-                "q5-expert.gguf", [("expert", (256, 1, 1), 13, bytes(176))])),
+                "opaque-expert.gguf", [("expert", (256, 1, 1), 3, bytes(176))])),
                 "model", "expert", 0, 0, 1)
+
+    def test_q5_k_and_q6_k_independent_basis_coefficients(self):
+        q5 = bytearray(176)
+        pack_into("<ee", q5, 0, 0.5, 0.25)
+        q5[4], q5[8], q5[12] = 0x82, 0x43, 0xA3
+        q5[5], q5[9] = 5, 1
+        q5[7], q5[11], q5[15] = 0xC0, 0x80, 0x21
+        q5[16], q5[47] = 0x13, 0x80
+        q5[48], q5[112], q5[175] = 0x71, 0x04, 0xF0
+        q6 = bytearray(210)
+        pack_into("<e", q6, 208, 0.25)
+        q6[192], q6[193], q6[196], q6[207] = 2, 253, 5, 252
+        q6[0], q6[127] = 0x71, 0xF0
+        q6[128], q6[191] = 0x23, 0x40
+        cases = (("q5", 13, q5, {0: 16.25, 32: 57.25,
+                                   128: 343.5, 255: 751.0}),
+                 ("q6", 14, q6, {0: 8.5, 16: 24.0,
+                                   64: 8.75, 255: 1.0}))
+        for name, kind, payload, expected in cases:
+            with self.subTest(kind=name):
+                index = read_gguf_index(self.write(name + ".gguf", [
+                    ("quant.weight", (256, 1), kind, bytes(payload))]))
+                matrix = matrix_from_index(index, name, "quant.weight")
+                with ModelPool(len(payload), 0) as pool:
+                    pool.stage(matrix.block).result()
+                    with pool.lease(name, "quant.weight") as resident:
+                        for column, want in expected.items():
+                            basis = (0.0,) * column + (1.0,) + (
+                                (0.0,) * (255 - column))
+                            self.assertAlmostEqual(matrix.matvec(resident, basis)[0],
+                                                   want, places=5)
+                    pool.ledger.check()
+
+    def test_q5_k_and_q6_k_expert_row_slice(self):
+        for name, kind, stride in (("q5", 13, 176), ("q6", 14, 210)):
+            with self.subTest(kind=name):
+                index = read_gguf_index(self.write(name + "-expert.gguf", [
+                    ("experts", (256, 2, 2), kind, bytes(4 * stride))]))
+                matrix = matrix_expert_rows_from_index(index, name, "experts",
+                                                        1, 1, 1)
+                self.assertEqual(matrix.block.offset,
+                                 index.tensors[0].offset + 3 * stride)
+                self.assertEqual(matrix.block.size, stride)
+                with ModelPool(stride, 0) as pool:
+                    pool.stage(matrix.block).result()
+                    with pool.lease(name, matrix.block.name) as resident:
+                        self.assertEqual(matrix.matvec(resident, (1.0,) +
+                                                       (0.0,) * 255), (0.0,))
 
     def test_two_quantized_files_compute_independent_results_in_one_lease(self):
         # Low nibbles address columns 0..15; high nibbles address 16..31.

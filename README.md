@@ -46,10 +46,11 @@ matched an independently recorded set of 26 token-ID cases for each of two
 real Qwen35 GGUF files; a separate 200-string probe also matched on one file.
 This is bounded tokenizer parity, not a complete model decode or real-token
 generation.
-A bounded CPU reference evaluates selected F32, F16, Q4_0, Q8_0 and IQ4_XS GGUF
+A bounded CPU reference evaluates selected F32, F16, Q4_0, Q8_0, Q5_K, Q6_K
+and IQ4_XS GGUF
 matrices from verified host bytes. Whole-row selection can read only a small
 slice of a large tensor and hold rows from two different checkpoints in the
-shared pool. This IQ4_XS path is a bounded CPU reference, not a GPU inference
+shared pool. These quantized paths are bounded CPU references, not GPU inference
 kernel. A selected-expert path also reads 3D gate/up/down rows for one expert
 per model, then computes complete bounded CPU SwiGLU expert subgraphs under
 one shared RAM limit. Speculative next-window reads can reclaim idle

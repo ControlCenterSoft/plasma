@@ -9,7 +9,8 @@ from math import isfinite
 
 from .cpu_reference import silu
 from .gguf_index import GGUFIndex
-from .gguf_matrix import MAX_MATRIX_ELEMENTS, GGUFMatrix, matrix_expert_rows_from_index
+from .gguf_matrix import (MAX_MATRIX_ELEMENTS, SUPPORTED_CPU_TYPES, GGUFMatrix,
+                          matrix_expert_rows_from_index)
 from .multimodel import ModelPool
 from .streaming import MAX_WINDOWS, ModelSequence, stream_model_windows
 from .task_placement import Demand
@@ -54,7 +55,7 @@ def execute_selected_experts(indices: tuple[GGUFIndex, ...],
         if (len(gate.dimensions) != 3 or len(up.dimensions) != 3 or
                 len(down.dimensions) != 3 or gate.dimensions != up.dimensions):
             raise ValueError("invalid selected expert shape")
-        if any(tensor.type_code not in (0, 1, 2, 8, 23) or
+        if any(tensor.type_code not in SUPPORTED_CPU_TYPES or
                not tensor.exact_payload_size for tensor in (gate, up, down)):
             raise ValueError("unsupported selected expert encoding")
         width, hidden, count = gate.dimensions
