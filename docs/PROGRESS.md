@@ -111,8 +111,9 @@ hardware probe checks six synthetic basis values and two verified real rows.
 It does not establish a full-model device backend or concurrent decoding;
 see [quantized row limits](GPU_QUANTIZED_PROBE.md).
 The twentieth unscored check covers two retained GPU row handles through
-the shared ModelPool ledger and two separate calculations. Actual device
-results require a separate hardware run and do not award the measured
+the shared ModelPool ledger and two separate calculations, plus a bounded
+task-priority switch between one GPU row and one RAM row. Actual device
+results require separate hardware runs and do not award the measured
 device-backend gate; see [resident-row limits](GPU_RESIDENT_ROWS.md).
 For tokenizer evidence, run on the authorized host (replace both paths):
 

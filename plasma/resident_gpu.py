@@ -93,9 +93,9 @@ class ResidentQuantizedDevice:
     def dots(self, handles: tuple[int, ...], kinds: tuple[int, ...],
              vectors: tuple[tuple[float, ...], ...]) -> tuple[float, ...]:
         count = len(handles)
-        if (not 2 <= count <= 8 or count != len(kinds) or
+        if (not 1 <= count <= 8 or count != len(kinds) or
                 count != len(vectors) or not 1 <= len(vectors[0]) <= 4096):
-            raise ValueError("resident CUDA probe needs 2-8 aligned pairs")
+            raise ValueError("resident CUDA probe needs 1-8 aligned pairs")
         width = len(vectors[0])
         for kind, vector in zip(kinds, vectors):
             if type(kind) is not int or kind not in (8, 23) or len(vector) != width:

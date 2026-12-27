@@ -22,6 +22,20 @@ The probe verifies token embedding row 0 from two distinct GGUF files and
 keeps both GPU allocations live for two independent dot calls. A CPU GGUF
 reference checks each result. GPU memory telemetry and a 16 MiB admission
 headroom are used, but the free-memory estimate can change after the check.
+The same CUDA entry point also accepts one retained row for a bounded
+task-priority switch with one GPU slot:
+
+```bash
+python3 -m benchmarks.real_resident_tier_switch \
+  /trusted/first-q8.gguf /trusted/second-iq4.gguf \
+  --library /tmp/plasma-quantized-dots.so
+```
+
+Both rows stay in the shared RAM pool. The first request leases the hot
+first-model row in VRAM and keeps the second in RAM; after release, reversing
+task heat moves the second row to VRAM. A CUDA dot for the hot row and a CPU
+read of the cold row check both phases. The switch is between request
+leases, so it does not demonstrate moving a pinned active model.
 This is a row-level placement test, not a whole-model RAM/VRAM switch,
 concurrent LLM decoding, measured transfer overlap or a production backend.
 Device execution uses short GPU streams and does not retain activation or

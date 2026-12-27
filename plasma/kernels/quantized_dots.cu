@@ -236,7 +236,7 @@ extern "C" int plasma_quantized_resident_dots(void *const *raw_handles,
                                                 int width, int models,
                                                 float *results) {
     if (!raw_handles || !types || !vectors || !results || width < 1 ||
-        width > kMaxWidth || models < 2 || models > kMaxModels) return -1;
+        width > kMaxWidth || models < 1 || models > kMaxModels) return -1;
     WeightHandle *handles[kMaxModels] = {};
     for (int model = 0; model < models; ++model) {
         handles[model] = static_cast<WeightHandle *>(raw_handles[model]);

@@ -53,14 +53,12 @@ class _FakeLibrary:
         return 0
 
     def execute(self, handles, kinds, vectors, width, count, results):
-        assert count == 2 and width == 256
-        assert (kinds[0], kinds[1]) == (8, 23)
-        assert len(self.rows[handles[0]]) == 272
-        assert len(self.rows[handles[1]]) == 136
-        assert handles[0] != handles[1]
+        assert 1 <= count <= 2 and width == 256
+        for index in range(count):
+            assert len(self.rows[handles[index]]) == (272 if kinds[index] == 8 else 136)
         self.executions += 1
-        results[0] = vectors[0] * 2
-        results[1] = vectors[width] * 3
+        for index in range(count):
+            results[index] = vectors[index * width] * (2 if kinds[index] == 8 else 3)
         return 0
 
 
@@ -114,6 +112,38 @@ class ResidentGpuTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.device.free(first)
         self.device.close()
+
+    def test_priority_switches_gpu_row_while_other_model_stays_in_ram(self):
+        with TemporaryDirectory() as directory:
+            blocks = []
+            for model, row in (("a", bytes([17]) + bytes(271)),
+                               ("b", bytes([29]) + bytes(135))):
+                path = Path(directory) / (model + ".bin")
+                path.write_bytes(row)
+                blocks.append(ModelBlock(model, "row", str(path), 0,
+                                         len(row), sha256(row).hexdigest()))
+            with self.device as device, ModelPool(408, 272, device) as pool:
+                for hot, expected in (("a", 2.0), ("b", 3.0)):
+                    tasks = [Task(block.model, block.model, (Demand(
+                        block, 10.0 if block.model == hot else 1.0),))
+                        for block in blocks]
+                    with use_tasks(pool, tasks) as session:
+                        hot_row = session.blocks[(hot, "row")]
+                        cold = "b" if hot == "a" else "a"
+                        cold_row = session.blocks[(cold, "row")]
+                        self.assertEqual(session.placement.actual_gpu, ((hot, "row"),))
+                        self.assertIsNone(cold_row.device_handle)
+                        self.assertIsNotNone(cold_row.data)
+                        self.assertEqual(device.dots((hot_row.device_handle,),
+                                                     (8 if hot == "a" else 23,),
+                                                     (((1.0,) + (0.0,) * 255),)),
+                                         (expected,))
+                        self.assertEqual((pool.ledger.used("ram"),
+                                          pool.ledger.used("gpu")),
+                                         (408, 272 if hot == "a" else 136))
+                self.assertEqual(device.uploads, 2)
+            self.assertEqual(self.fake.rows, {})
+            self.assertEqual(self.fake.executions, 2)
 
 
 if __name__ == "__main__":
