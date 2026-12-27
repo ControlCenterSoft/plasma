@@ -47,6 +47,7 @@ UNSCORED_CHECKS = (
     ("exclusive_ram_gpu_multi_model_placement", "test_tiered_tasks.py"),
     ("chunked_verified_device_upload", "test_streamed_transfer.py"),
     ("two_model_f32_cuda_abi_boundary", "test_gpu_f32.py"),
+    ("two_model_quantized_cuda_abi_boundary", "test_gpu_quantized.py"),
 )
 
 

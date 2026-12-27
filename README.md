@@ -141,3 +141,6 @@ The recorded bounded result and its exact limits are in
 The [F32 CUDA arithmetic probe](docs/GPU_F32_PROBE.md) submits two verified
 real router rows on independent streams and checks GPU results against CPU.
 It is an unscored selected-row experiment, not full-model GPU inference.
+The [quantized CUDA row probe](docs/GPU_QUANTIZED_PROBE.md) reads selected
+Q8_0 and IQ4_XS bytes directly on GPU, with explicit synthetic basis checks
+and independent real-file CPU comparison. It is not a full quantized layer.

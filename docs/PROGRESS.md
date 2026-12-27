@@ -105,6 +105,11 @@ distinct model results with a fake kernel. The separate real-device command
 compiles the source locally and compares two verified, CPU-dequantized router
 rows against an independent CPU sum. It is not a GPU quantization kernel or
 an inference-ready layer; see [CUDA arithmetic limits](GPU_F32_PROBE.md).
+The nineteenth unscored check validates a separate raw Q8_0/IQ4_XS CUDA ABI,
+including mixed row sizes and independent model buffers. The optional
+hardware probe checks six synthetic basis values and two verified real rows.
+It does not establish a full-model device backend or concurrent decoding;
+see [quantized row limits](GPU_QUANTIZED_PROBE.md).
 For tokenizer evidence, run on the authorized host (replace both paths):
 
 ```bash
