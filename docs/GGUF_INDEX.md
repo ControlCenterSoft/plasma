@@ -28,14 +28,14 @@ The inventory can feed the narrowly supported original
 [`gpt2`/`qwen2` byte-level BPE path](TOKENIZER.md); other tokenizer variants
 remain unsupported.
 
-F32, F16, Q4_0 and Q8_0 tensor payload sizes are exact. For these encodings,
+F32, F16, Q4_0, Q8_0 and IQ4_XS tensor payload sizes are exact. For these encodings,
 `index.block_rows(model, tensor_name, first_row, row_count)` hashes only the
 selected whole 2D rows, up to 64 MiB per selection; it rejects unaligned
 quantized rows. This avoids reading an entire large weight tensor just to
 evaluate one row. A bounded CPU reference can evaluate those rows directly
 from verified host bytes without expanding the complete quantized tensor; see
 [GGUF numerical reference](GGUF_MATRIX.md). Other tensor encodings, including
-IQ4_XS, are indexed as opaque spans up to the next aligned tensor or file end.
+Q5_K and Q6_K, are indexed as opaque spans up to the next aligned tensor or file end.
 An opaque span may include alignment padding. Plasma can stage these bytes,
 but it cannot interpret their quantization, execute model kernels, or generate
 model tokens from them yet. Big-endian v3 and older versions

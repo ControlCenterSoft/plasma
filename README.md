@@ -43,11 +43,11 @@ integrity-check selected tensors, including opaque quantized spans, and read
 bounded tokenizer metadata for two files. A separate original byte-level BPE
 path encodes and decodes synthetic `gpt2`/`qwen2` vocabularies. It has not
 matched a real model's tokenizer or decoded a real model.
-A bounded CPU reference evaluates selected F32, F16, Q4_0 and Q8_0 GGUF
+A bounded CPU reference evaluates selected F32, F16, Q4_0, Q8_0 and IQ4_XS GGUF
 matrices from verified host bytes. Whole-row selection can read only a small
 slice of a large tensor and hold rows from two different checkpoints in the
-shared pool. The target IQ4_XS encoding, complete model execution and
-real-token generation remain open work.
+shared pool. This IQ4_XS path is a bounded CPU reference, not a GPU inference
+kernel. Complete model execution and real-token generation remain open work.
 An optional tiered request path can release a verified GPU block's host copy,
 so two models can fit across RAM and VRAM even when their combined blocks do
 not fit RAM alone. A synthetic two-block chunked transfer passed on the GPU;

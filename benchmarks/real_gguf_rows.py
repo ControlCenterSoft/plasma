@@ -29,6 +29,12 @@ def _first_weight(data: bytes, kind: int) -> float:
         return scale * ((data[2] & 15) - 8)
     if kind == 8:
         return scale * unpack_from("<b", data, 2)[0]
+    if kind == 23:
+        grid = (-127, -104, -83, -65, -49, -35, -22, -10,
+                1, 13, 25, 38, 53, 69, 89, 113)
+        lower = data[4] & 15
+        upper = unpack_from("<H", data, 2)[0] & 3
+        return scale * ((upper * 16 + lower) - 32) * grid[data[8] & 15]
     raise ValueError("unsupported probe tensor")
 
 

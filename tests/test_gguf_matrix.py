@@ -3,7 +3,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from struct import pack
+from struct import pack, pack_into
 
 from plasma.gguf_index import read_gguf_index
 from plasma.gguf_matrix import matrix_from_index, matrix_rows_from_index
@@ -121,7 +121,7 @@ class GGUFMatrixTests(unittest.TestCase):
 
     def test_unrecognized_tensor_remains_opaque(self):
         index = read_gguf_index(self.write("opaque.gguf", [
-            ("q", (256, 1), 23, b"unknown-quantization")]))
+            ("q", (256, 1), 63, b"unknown-quantization")]))
         self.assertFalse(index.tensors[0].exact_payload_size)
         with self.assertRaisesRegex(ValueError, "unsupported"):
             matrix_from_index(index, "unknown", "q")
@@ -171,9 +171,76 @@ class GGUFMatrixTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "nonfinite"):
                     matrix.matvec(resident, (1.0,) * 32)
         unknown = read_gguf_index(self.write("unknown-row.gguf", [
-            ("q", (32, 1), 23, b"opaque")]))
+            ("q", (32, 1), 63, b"opaque")]))
         with self.assertRaisesRegex(ValueError, "unsupported"):
             matrix_rows_from_index(unknown, "model", "q", 0, 1)
+
+    def test_iq4_xs_nonuniform_values_and_signed_subscales(self):
+        first = bytearray(136)
+        # Groups 0, 1 and 7 have independently chosen 6-bit scales
+        # 33, 31 and 63. Their signed multipliers are 1, -1 and 31.
+        pack_into("<eH", first, 0, 0.25, 2 | (1 << 2) | (3 << 14))
+        first[4], first[7] = 0xF1, 0xF0
+        first[8] = 0xF0        # group 0: grid indices 0 and 15
+        first[24] = 0x78       # group 1: grid indices 8 and 7
+        first[8 + 7 * 16 + 15] = 0x87
+        second = bytearray(136)
+        pack_into("<eH", second, 0, 1.0, 2)
+        second[4], second[8] = 1, 8
+        index = read_gguf_index(self.write("iq4-xs.gguf", [
+            ("quant", (512, 1), 23, bytes(first + second))]))
+        self.assertEqual((index.tensors[0].size, index.tensors[0].exact_payload_size),
+                         (272, True))
+        matrix = matrix_from_index(index, "target", "quant")
+        vector = [0.0] * 512
+        for column, value in ((0, 1), (16, 2), (32, 3), (48, 4),
+                              (239, 5), (255, 6), (256, 4)):
+            vector[column] = value
+        with ModelPool(272, 0) as pool:
+            pool.stage(matrix.block, prefer_gpu=False).result()
+            with pool.lease("target", "quant") as resident:
+                # 0.25*(-127 + 226) - 0.25*(3 - 40)
+                # + 7.75*(-50 + 6) + 4 = -303.
+                self.assertEqual(matrix.matvec(resident, tuple(vector)), (-303.0,))
+                basis = (0.0,) * 16 + (1.0,) + (0.0,) * 495
+                self.assertEqual(matrix.matvec(resident, basis), (28.25,))
+
+    def test_iq4_xs_row_selection_geometry_and_nonfinite_scale(self):
+        one = bytearray(136)
+        pack_into("<eH", one, 0, 1.0, 2)
+        one[4], one[8] = 1, 8
+        index = read_gguf_index(self.write("iq4-rows.gguf", [
+            ("q", (256, 2), 23, bytes(136) + bytes(one))]))
+        matrix = matrix_rows_from_index(index, "model", "q", 1, 1)
+        self.assertEqual((matrix.block.offset, matrix.block.size),
+                         (index.tensors[0].offset + 136, 136))
+        with ModelPool(136, 0) as pool:
+            pool.stage(matrix.block, prefer_gpu=False).result()
+            with pool.lease("model", matrix.block.name) as resident:
+                self.assertEqual(matrix.matvec(resident,
+                                               (1.0,) + (0.0,) * 255), (1.0,))
+        invalid = self.write("iq4-short.gguf", [
+            ("q", (256, 1), 23, bytes(135))])
+        invalid.write_bytes(invalid.read_bytes()[:-25])
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            read_gguf_index(invalid)
+        partial = self.write("iq4-partial.gguf", [
+            ("q", (255, 1), 23, bytes(136))])
+        with self.assertRaisesRegex(ValueError, "block aligned"):
+            read_gguf_index(partial)
+        odd_rows = read_gguf_index(self.write("iq4-odd.gguf", [
+            ("q", (32, 8), 23, bytes(136))]))
+        with self.assertRaisesRegex(ValueError, "row is not block aligned"):
+            matrix_from_index(odd_rows, "model", "q")
+        nan = read_gguf_index(self.write("iq4-nan.gguf", [
+            ("q", (256, 1), 23,
+             pack("<e", float("nan")) + bytes(134))]))
+        matrix = matrix_rows_from_index(nan, "model", "q", 0, 1)
+        with ModelPool(136, 0) as pool:
+            pool.stage(matrix.block, prefer_gpu=False).result()
+            with pool.lease("model", matrix.block.name) as resident:
+                with self.assertRaisesRegex(ValueError, "nonfinite"):
+                    matrix.matvec(resident, (1.0,) + (0.0,) * 255)
 
 
 if __name__ == "__main__":

@@ -46,7 +46,7 @@ read when RAM allows, sequential fallback, and conservative VRAM telemetry
 admission against a simulated device. A fifth check exercises the original
 byte-level BPE text path with two synthetic `gpt2`/`qwen2` vocabularies and
 an ASCII split oracle. A sixth check evaluates bounded F32, F16, Q4_0 and
-Q8_0 GGUF rows, including two independent synthetic files with numerical
+Q8_0 and IQ4_XS GGUF rows, including two independent synthetic files with numerical
 results, selective integrity checks and malformed-format cases. None of
 these checks establishes parity
 against a real model or decodes a complete language model.

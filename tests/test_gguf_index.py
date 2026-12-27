@@ -171,7 +171,7 @@ class GGUFIndexTests(unittest.TestCase):
 
     def test_unknown_quantization_is_opaque_and_can_be_staged(self):
         path = self.write("quant.gguf", fixture([
-            ("quant", (256,), 23, b"quantized-payload")]))
+            ("quant", (256,), 63, b"quantized-payload")]))
         index = read_gguf_index(path)
         self.assertFalse(index.tensors[0].exact_payload_size)
         block = index.block("opaque", "quant")
