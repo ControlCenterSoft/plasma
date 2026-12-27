@@ -1,6 +1,7 @@
 """Whole selected-expert SwiGLU results from two small independent files."""
 
 import math
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -57,6 +58,11 @@ class GGUFExpertTests(unittest.TestCase):
             index = read_gguf_index(path)
             with self.assertRaisesRegex(ValueError, "distinct"):
                 execute_selected_experts((index, index), (0, 0),
+                                         ((1.0, 2.0), (1.0, 2.0)), 0)
+            alias = Path(folder) / "hardlink.gguf"
+            os.link(path, alias)
+            with self.assertRaisesRegex(ValueError, "distinct"):
+                execute_selected_experts((index, read_gguf_index(alias)), (0, 0),
                                          ((1.0, 2.0), (1.0, 2.0)), 0)
             other = Path(folder) / "other.gguf"
             other.write_bytes(_gguf(tensor))

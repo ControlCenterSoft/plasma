@@ -30,7 +30,11 @@ necessary size bound, not proof it can be placed or executed.
 The first file's tensor encodings were F32 and Q8_0. The second also contains
 Q5_K and Q6_K. Bounded CPU row arithmetic now handles these formats and can
 walk one selected 3D expert subgraph per file. It still cannot run the
-complete model graph, automatic expert routing or token generation.
+complete model graph, model-specific weighted routing or token generation.
+The inventory's `cpu_row_unsupported_types` now shares the CPU matrix
+format list, avoiding the earlier stale report that labeled Q5_K and Q6_K
+unsupported after their decoders were added. An empty unsupported list
+does not imply a complete forward pass.
 The complete 10-point reader gate requires a forward graph, all needed
 weight decoding and generated-token parity with a separate oracle. The
 15-point concurrent inference gate additionally needs two real models

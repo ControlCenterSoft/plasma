@@ -58,7 +58,7 @@ check inspects two or more whole GGUF tensor directories to find a lower
 bound on RAM/VRAM shortfall without loading the complete weights. An eighth
 check traverses multiple bounded windows of verified blocks for two models;
 their total exceeds the combined RAM/VRAM budget. It also checks that the
-next two-model window starts verified host reads under spare RAM while the
+next two-model window starts verified host reads under spare or reclaimable RAM while the
 current window remains leased, with safe cleanup on a bad digest. The separate
 real-row parity command and tokenizer gate cover only selected rows and text
 cases; neither decodes a complete language model.
@@ -67,9 +67,11 @@ and paired per-layer size bounds for two models; it reads no weight payload and
 does not run the recurrent, attention or expert graph. A tenth check executes
 one complete selected expert's gate/up/down subgraph per checkpoint with
 bounded verified 3D row windows, original CPU SwiGLU arithmetic and safe
-two-model lookahead. It does not execute routing, attention, the recurrent
-path or token generation. All ten checks are
-visible without changing the default 30% score. A separate
+two-model lookahead. An eleventh check ranks raw expert-router logits from
+two or more files using verified bounded rows and deterministic tie handling;
+it does not apply model-specific routing weights or execute a complete layer.
+Neither check runs attention, the recurrent path or token generation. All
+eleven checks are visible without changing the default 30% score. A separate
 manual chunked CUDA smoke command also passed on the target GPU; see
 [hardware validation](HARDWARE_VALIDATION.md).
 An opt-in bounded pinned-host CUDA stream path can now submit two model
@@ -108,6 +110,9 @@ weights. Its per-layer bound is not an executable placement plan, so the
 10-point full-model reader gate remains open.
 The [selected expert CPU subgraph](GGUF_EXPERT.md) walks all gate/up/down
 rows for two selected experts while retaining only bounded verified windows.
+The [router-logit probe](GGUF_ROUTER.md) checks two real files against an
+independent full-row arithmetic oracle and chooses raw top-k IDs. It has no
+automatic expert weighting, full layer or GPU arithmetic.
 The unscored check remains separate from the complete reader, two-model
 inference and hardware parity gates. The percentage stays at 40% on the
 measured host because none of those remaining gates have a passing full-model

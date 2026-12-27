@@ -83,3 +83,20 @@ This compares bounded rows on CPU, not a complete inference result. The
 layer-0 selected-expert probe also executed both files through 512 windows
 and 5,177,344 verified bytes; the second file's selected gate/up activations
 were nonzero, but its final down output was zero.
+
+## Bounded router candidate — 2026-12-27
+
+A temporary source candidate on the LLM host evaluated all 256 F32 router
+rows of each of two installed checkpoints. It traversed 128 shared windows,
+scheduled 127 next-window host prefetches, verified 4,194,304 selected
+weight bytes and used a 65,536-byte logical RAM budget. An independent
+direct F32-row calculation reproduced all 512 logits and top-two rankings:
+IDs 69, 205 for the first file and 102, 69 for the second. Maximum absolute
+differences were below 5e-15. This arithmetic ran on CPU; the GPU host was
+used for access to the model files, not for router computation. No complete
+MoE layer or generated token was validated.
+The optional top-one diagnostic passed those selected IDs to complete
+expert gate/up/down CPU subgraphs. It verified another 5,177,344 selected
+weight bytes over 512 windows; the first file produced 2048 nonzero output
+values, while the second produced zero on that input. This neither proves
+general checkpoint corruption nor validates full model routing semantics.

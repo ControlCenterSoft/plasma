@@ -6,6 +6,7 @@ It is a feed-forward subgraph, not model routing or token generation.
 
 from dataclasses import dataclass
 from math import isfinite
+from os import stat
 
 from .cpu_reference import silu
 from .gguf_index import GGUFIndex
@@ -43,6 +44,9 @@ def execute_selected_experts(indices: tuple[GGUFIndex, ...],
             len({index.path for index in indices}) != len(indices) or
             type(layer) is not int or layer < 0):
         raise ValueError("two distinct models and aligned expert requests required")
+    if len({(info.st_dev, info.st_ino) for info in
+            (stat(index.path) for index in indices)}) != len(indices):
+        raise ValueError("two distinct model files required")
     names = (f"blk.{layer}.ffn_gate_exps.weight",
              f"blk.{layer}.ffn_up_exps.weight",
              f"blk.{layer}.ffn_down_exps.weight")

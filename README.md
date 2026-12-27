@@ -47,15 +47,20 @@ real Qwen35 GGUF files; a separate 200-string probe also matched on one file.
 This is bounded tokenizer parity, not a complete model decode or real-token
 generation.
 A bounded CPU reference evaluates selected F32, F16, Q4_0, Q8_0, Q5_K, Q6_K
-and IQ4_XS GGUF
-matrices from verified host bytes. Whole-row selection can read only a small
-slice of a large tensor and hold rows from two different checkpoints in the
+and IQ4_XS GGUF matrices from verified host bytes. Whole-row selection can
+read a small slice of a large tensor and hold rows from different checkpoints in the
 shared pool. These quantized paths are bounded CPU references, not GPU inference
-kernel. A selected-expert path also reads 3D gate/up/down rows for one expert
+kernels. A selected-expert path also reads 3D gate/up/down rows for one expert
 per model, then computes complete bounded CPU SwiGLU expert subgraphs under
 one shared RAM limit. Speculative next-window reads can reclaim idle
 host-only cache without evicting active or GPU-resident copies. Complete
 model execution and real-token generation remain open work.
+A bounded router-logit path evaluates the candidate scores of all experts
+from two or more GGUF files and reports raw top-k IDs. Three-file synthetic
+tests and a two-file real probe validate the row order and arithmetic. An
+optional diagnostic sends each model's top ID to the selected-expert CPU
+path. It does not yet apply model-specific expert weighting or run a
+complete layer.
 An optional tiered request path can release a verified GPU block's host copy,
 so two models can fit across RAM and VRAM even when their combined blocks do
 not fit RAM alone. A synthetic two-block chunked transfer passed on the GPU;
@@ -89,6 +94,8 @@ See [GGUF index limits](docs/GGUF_INDEX.md) for the file-format subset.
 See [GGUF numerical reference](docs/GGUF_MATRIX.md) for the supported matrix types.
 See [selected expert execution](docs/GGUF_EXPERT.md) for the two-checkpoint
 subgraph, read-only hardware probe and its observed checkpoint limitation.
+See [bounded router logits](docs/GGUF_ROUTER.md) for multi-checkpoint top-k
+selection and its numerical and architectural limits.
 See [whole-model capacity preflight](docs/MODEL_CAPACITY.md) for an honest
 read-only lower bound before attempting to place two or more GGUF checkpoints.
 See [qwen35moe structural inventory](docs/QWEN35_MANIFEST.md) for a complete
@@ -96,8 +103,8 @@ read-only graph directory check and paired-layer size bounds on two real
 checkpoints; model execution remains unimplemented.
 See [bounded weight windows](docs/STREAMING.md) for a request-scoped path
 through multiple model blocks when their total exceeds RAM plus VRAM. It can
-prefetch the next window's verified host bytes within spare logical RAM;
-this does not perform GPU inference or generate tokens.
+prefetch the next window's verified host bytes, reclaiming idle RAM cache if
+needed. This does not perform GPU inference or generate tokens.
 The optional `python -m benchmarks.real_gguf_rows` command verifies two
 selected rows from separate local GGUF files, with GPU transfer/readback when
 `--hardware` is supplied. With `--hardware --tier-switch`, it keeps one row

@@ -51,4 +51,6 @@ The complete expert arithmetic above is CPU only; its 511 scheduled
 lookahead windows are not a measured physical I/O speedup. Neither probe
 executes MoE routing, attention, the recurrent path, KV cache or token
 generation. They do not award the full-model reader or concurrent inference
-milestones.
+milestones. The [bounded router-logit path](GGUF_ROUTER.md) can provide
+candidate expert IDs from the same layer, but this still lacks model-specific
+weighted MoE execution.

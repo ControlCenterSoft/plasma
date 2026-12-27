@@ -9,10 +9,10 @@ from dataclasses import dataclass
 import re
 
 from .gguf_index import GGUFIndex, TensorSpan
+from .gguf_matrix import SUPPORTED_CPU_TYPES
 
 
 MAX_LAYERS = 4096
-_CPU_ROW_TYPES = frozenset((0, 1, 2, 8, 23))
 _HEAD = frozenset(("token_embd.weight", "output.weight", "output_norm.weight"))
 _COMMON = frozenset((
     "ffn_gate_exps.weight", "ffn_up_exps.weight", "ffn_down_exps.weight",
@@ -167,7 +167,7 @@ def inspect_qwen35(index: GGUFIndex) -> Qwen35Manifest:
                           sum(t.size for t in index.tensors),
                           tuple(sorted(Counter(t.type_code for t in index.tensors).items())),
                           tuple(sorted({t.type_code for t in index.tensors
-                                        if t.type_code not in _CPU_ROW_TYPES})))
+                                        if t.type_code not in SUPPORTED_CPU_TYPES})))
 
 
 def pair_layer_footprints(manifests: tuple[Qwen35Manifest, ...]) -> tuple[PairedLayer, ...]:
