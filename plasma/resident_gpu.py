@@ -111,6 +111,8 @@ class ResidentQuantizedDevice:
         with self._lock:
             if self._closed:
                 raise RuntimeError("resident GPU device is closed")
+            if len(set(handles)) != count:
+                raise ValueError("resident models require independent GPU handles")
             for handle, kind in zip(handles, kinds):
                 expected = width // (32 if kind == 8 else 256) * (
                     34 if kind == 8 else 136)

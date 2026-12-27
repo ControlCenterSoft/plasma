@@ -242,6 +242,9 @@ extern "C" int plasma_quantized_resident_dots(void *const *raw_handles,
         handles[model] = static_cast<WeightHandle *>(raw_handles[model]);
         if (!handles[model] || handles[model]->quarantined ||
             handles[model]->bytes != row_size(types[model], width)) return -1;
+        for (int other = 0; other < model; ++other) {
+            if (handles[model] == handles[other]) return -1;
+        }
     }
 
     Slot slots[kMaxModels];

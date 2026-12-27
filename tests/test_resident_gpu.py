@@ -96,6 +96,8 @@ class ResidentGpuTests(unittest.TestCase):
                     self.assertEqual(device.uploads, 2)
                     self.assertEqual(device.allocated_bytes, 408)
                     pool.ledger.check()
+                with self.assertRaisesRegex(ValueError, "independent"):
+                    device.dots((handles[0], handles[0]), (8, 8), vectors)
                 with self.assertRaisesRegex(ValueError, "mismatched"):
                     device.dots((handles[0], 9999), (8, 23), vectors)
             self.assertEqual(self.fake.executions, 2)

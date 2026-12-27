@@ -280,3 +280,30 @@ With the first and alternative files, the real two-tokenizer fixture matched
 are still separate from the task placement ledger, no physical stream
 overlap was measured, and the probe did not generate tokens. No active model
 or service was switched. See [quantized probe limits](GPU_QUANTIZED_PROBE.md).
+
+## Two model rows retained in the shared GPU ledger — 2026-12-28
+
+The exact implementation source at
+`9e22420c99e5e5bdff4b86e6c45381207e445046` passed **299/299** unit
+tests locally and on the authorized RTX 2080 Ti host via MGM. The original
+quantized CUDA library compiled on that host. Its previous one-call Q8_0 and
+IQ4_XS hardware probe still passed six synthetic basis checks and the
+two-real-row CPU comparison.
+
+The new resident-row command verified embedding row 0 from two distinct
+files. Both rows remained leased together in the shared `ModelPool` with
+**3,264 bytes charged to RAM and 3,264 bytes charged to VRAM**. Exactly
+**two uploads** created separate GPU handles. Two successive calculations
+used those same handles without re-uploading the weights; every result
+agreed with its CPU GGUF reference. Absolute differences across the four
+model/call pairs were **3.96e-8**, **1.82e-9**, **7.18e-9** and
+**3.84e-9**. The pool then freed both handles and the adapter reported
+zero allocated row bytes.
+
+This verifies selected-row GPU lifetime and logical budget accounting,
+not whole-model placement or concurrent token generation. Temporary vectors
+and outputs still allocate outside the row-weight ledger, physical overlap
+was not measured and no model was made active. See
+[resident-row limits](GPU_RESIDENT_ROWS.md).
+The recomputed hardware plus two-tokenizer report stayed at **40/100**,
+`production_ready=false`, with **20/20** additional unscored checks.
