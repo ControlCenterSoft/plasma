@@ -24,6 +24,7 @@ MAX_TOKENIZER_ITEMS = 512_000
 DEFAULT_ALIGNMENT = 32
 _HEADER = Struct("<4sIQQ")
 _U32 = Struct("<I")
+_U16 = Struct("<H")
 _U64 = Struct("<Q")
 _I32 = Struct("<i")
 _F32 = Struct("<f")
@@ -68,6 +69,12 @@ class _Reader:
 
     def u32(self) -> int:
         return _U32.unpack(self.read(4))[0]
+
+    def u16(self) -> int:
+        return _U16.unpack(self.read(2))[0]
+
+    def i32(self) -> int:
+        return _I32.unpack(self.read(4))[0]
 
     def u64(self) -> int:
         return _U64.unpack(self.read(8))[0]
@@ -139,6 +146,13 @@ class TokenizerInventory:
 
 
 @dataclass(frozen=True)
+class GGUFSplit:
+    number: int
+    count: int
+    tensor_count: int
+
+
+@dataclass(frozen=True)
 class GGUFIndex:
     path: str
     architecture: str
@@ -146,6 +160,7 @@ class GGUFIndex:
     tensors: tuple[TensorSpan, ...]
     _signature: tuple[int, int, int, int]
     _tokenizer_spans: tuple[tuple[str, _MetadataSpan], ...]
+    split: GGUFSplit | None = None
 
     def block(self, model: str, tensor_name: str) -> ModelBlock:
         """Hash a selected span; the pool rechecks bytes on actual staging.
@@ -327,6 +342,7 @@ def read_gguf_index(path: str | Path) -> GGUFIndex:
         alignment = DEFAULT_ALIGNMENT
         seen_keys: set[str] = set()
         tokenizer_spans: list[tuple[str, _MetadataSpan]] = []
+        split_values: dict[str, int] = {}
         for _ in range(metadata_count):
             key = reader.string(65535)
             kind = reader.u32()
@@ -341,6 +357,12 @@ def read_gguf_index(path: str | Path) -> GGUFIndex:
                 if kind != 4:
                     raise ValueError("invalid alignment metadata")
                 alignment = reader.u32()
+            elif key in ("split.no", "split.count", "split.tensors.count"):
+                expected_kind = 5 if key == "split.tensors.count" else 2
+                if kind != expected_kind:
+                    raise ValueError("invalid GGUF split metadata type")
+                split_values[key] = (reader.i32() if expected_kind == 5
+                                     else reader.u16())
             else:
                 start = stream.tell()
                 reader.skip_value(kind)
@@ -350,8 +372,19 @@ def read_gguf_index(path: str | Path) -> GGUFIndex:
                             name in _TOKENIZER_IDS or name in _TOKENIZER_FLAGS):
                         tokenizer_spans.append((name, _MetadataSpan(
                             kind, start, stream.tell())))
-        if not architecture or any(not ("a" <= char <= "z" or "0" <= char <= "9")
-                                   for char in architecture):
+        split = None
+        if split_values:
+            if set(split_values) != {"split.no", "split.count", "split.tensors.count"}:
+                raise ValueError("incomplete GGUF split metadata")
+            number, count, total = (split_values[key] for key in
+                                    ("split.no", "split.count", "split.tensors.count"))
+            if not (1 <= count <= 4096 and 0 <= number < count and
+                    tensor_count <= total <= MAX_ENTRIES and total > 0):
+                raise ValueError("invalid GGUF split metadata")
+            split = GGUFSplit(number, count, total)
+        if ((not architecture and (split is None or split.number == 0)) or
+                any(not ("a" <= char <= "z" or "0" <= char <= "9")
+                    for char in architecture)):
             raise ValueError("missing or invalid GGUF architecture")
         if not 8 <= alignment <= 4096 or alignment % 8:
             raise ValueError("invalid GGUF alignment")
@@ -402,4 +435,4 @@ def read_gguf_index(path: str | Path) -> GGUFIndex:
         if _signature(stream) != signature:
             raise RuntimeError("GGUF file changed during indexing")
         return GGUFIndex(str(path), architecture, alignment,
-                         tuple(spans), signature, tuple(tokenizer_spans))
+                         tuple(spans), signature, tuple(tokenizer_spans), split)

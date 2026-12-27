@@ -33,6 +33,7 @@ UNSCORED_CHECKS = (
     ("bounded_gguf_tensor_directory", "test_gguf_index.py"),
     ("bounded_gguf_quantized_rows", "test_gguf_matrix.py"),
     ("two_model_weight_capacity_lower_bound", "test_model_capacity.py"),
+    ("complete_split_model_capacity_preflight", "test_model_capacity.py"),
     ("two_model_bounded_weight_windows", "test_streaming.py"),
     ("complete_qwen35_hybrid_inventory", "test_qwen35_manifest.py"),
     ("two_model_selected_expert_subgraph", "test_gguf_expert.py"),

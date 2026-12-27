@@ -19,7 +19,9 @@ def available_ram_bytes() -> int:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("models", nargs="+", help="two or more distinct GGUF files")
+    parser.add_argument("models", nargs="*", help="distinct single-file GGUF models")
+    parser.add_argument("--model-shards", action="append", default=[],
+                        help="one model's complete ordered shard paths, comma separated; repeat")
     parser.add_argument("--hardware", action="store_true",
                         help="query the current CUDA device VRAM headroom")
     parser.add_argument("--ram-reserve-bytes", type=int, default=0)
@@ -31,6 +33,8 @@ if __name__ == "__main__":
             gpu_available, _ = device.memory_info()
     else:
         gpu_available = 0
-    print(json.dumps(model_capacity(tuple(args.models), available_ram_bytes(),
+    groups = tuple(args.models) + tuple(tuple(value.split(","))
+                                      for value in args.model_shards)
+    print(json.dumps(model_capacity(groups, available_ram_bytes(),
                                     gpu_available, args.ram_reserve_bytes,
                                     args.gpu_reserve_bytes), indent=2))

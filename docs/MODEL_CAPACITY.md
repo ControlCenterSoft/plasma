@@ -3,7 +3,17 @@
 `python -m benchmarks.model_capacity first.gguf second.gguf --hardware`
 reads GGUF tensor directories and current Linux `MemAvailable` plus CUDA
 driver free VRAM. It does **not** load weights. The model paths must identify
-distinct files; the JSON report uses generic model numbers rather than paths.
+distinct models; the JSON report uses generic model numbers rather than paths.
+For a split checkpoint, pass every shard in order as one model:
+
+```bash
+python -m benchmarks.model_capacity first.gguf --hardware \
+  --model-shards candidate-00001-of-00002.gguf,candidate-00002-of-00002.gguf
+```
+
+A split shard passed alone is rejected. Two shards of the same checkpoint
+cannot satisfy the two-model requirement. See [shard-aware preflight](GGUF_SHARDS.md)
+for the metadata and failure boundaries.
 Optional `--ram-reserve-bytes` and `--gpu-reserve-bytes` subtract headroom
 before comparing capacity. The defaults are zero, so a displayed deficit is
 already optimistic about KV cache, runtime buffers and other allocations.

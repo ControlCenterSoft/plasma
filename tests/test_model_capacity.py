@@ -7,10 +7,79 @@ from pathlib import Path
 from struct import pack
 
 from plasma.model_capacity import model_capacity
-from tests.test_gguf_matrix import _gguf
+from plasma.gguf_index import read_gguf_index
+from tests.test_gguf_matrix import _gguf, _text
+
+
+def _shard(name, number, count, total, architecture=None, *, omit_total=False):
+    metadata = bytearray()
+    entries = 0
+    if architecture is not None:
+        metadata += (_text("general.architecture") + pack("<I", 8)
+                     + _text(architecture))
+        entries += 1
+    metadata += _text("split.no") + pack("<IH", 2, number)
+    metadata += _text("split.count") + pack("<IH", 2, count)
+    entries += 2
+    if not omit_total:
+        metadata += _text("split.tensors.count") + pack("<Ii", 5, total)
+        entries += 1
+    directory = (_text(name) + pack("<IQQIQ", 2, 1, 1, 0, 0))
+    prefix = pack("<4sIQQ", b"GGUF", 3, 1, entries) + metadata + directory
+    return prefix + bytes(-len(prefix) % 32) + pack("<f", number + 1.0)
 
 
 class ModelCapacityTests(unittest.TestCase):
+    def test_complete_shards_are_one_model_and_secondary_can_lack_architecture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            a = Path(directory) / "single.gguf"
+            one = Path(directory) / "candidate-00001-of-00002.gguf"
+            two = Path(directory) / "candidate-00002-of-00002.gguf"
+            a.write_bytes(_gguf([("w", (1, 1), 0, pack("<f", 3))]))
+            one.write_bytes(_shard("first.weight", 0, 2, 2, "qwen4exp"))
+            two.write_bytes(_shard("second.weight", 1, 2, 2))
+            self.assertEqual(read_gguf_index(two).architecture, "")
+            result = model_capacity((a, (one, two)), 7, 4)
+            self.assertEqual(result["model_count"], 2)
+            self.assertEqual(result["exact_tensor_bytes"], 12)
+            self.assertEqual(result["known_shortfall_bytes"], 1)
+            self.assertEqual([model["shard_count"] for model in result["models"]],
+                             [1, 2])
+            self.assertEqual(result["models"][1]["tensor_count"], 2)
+            self.assertEqual(result["models"][1]["architecture"], "qwen4exp")
+            with self.assertRaisesRegex(ValueError, "complete ordered shard group"):
+                model_capacity((one, two), 100, 100)
+            with self.assertRaisesRegex(ValueError, "complete ordered shard group"):
+                model_capacity((a, one), 100, 100)
+            with self.assertRaisesRegex(ValueError, "distinct"):
+                model_capacity((a, (one, two), two), 100, 100)
+
+    def test_mismatched_shards_and_incomplete_metadata_fail_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            a = root / "single.gguf"
+            one = root / "candidate-00001-of-00002.gguf"
+            two = root / "candidate-00002-of-00002.gguf"
+            a.write_bytes(_gguf([("w", (1, 1), 0, pack("<f", 3))]))
+            one.write_bytes(_shard("first.weight", 0, 2, 2, "qwen4exp"))
+            for payload, message in (
+                (_shard("second.weight", 1, 2, 3), "incompatible"),
+                (_shard("first.weight", 1, 2, 2), "duplicate"),
+                (_shard("second.weight", 1, 2, 2, "wrong"), "incompatible"),
+                (_shard("second.weight", 0, 2, 2, "qwen4exp"), "incompatible"),
+            ):
+                two.write_bytes(payload)
+                with self.subTest(message=message, payload=payload[:20]):
+                    with self.assertRaisesRegex(ValueError, message):
+                        model_capacity((a, (one, two)), 100, 100)
+            two.write_bytes(_shard("second.weight", 1, 2, 2, omit_total=True))
+            with self.assertRaisesRegex(ValueError, "incomplete GGUF split"):
+                read_gguf_index(two)
+            two.write_bytes(_shard("second.weight", 1, 2, 3))
+            one.write_bytes(_shard("first.weight", 0, 2, 3, "qwen4exp"))
+            with self.assertRaisesRegex(ValueError, "tensor count mismatch"):
+                model_capacity((a, (one, two)), 100, 100)
+
     def test_exact_two_model_deficit_and_reserves(self):
         with tempfile.TemporaryDirectory() as directory:
             a, b = (Path(directory) / name for name in ("a.gguf", "b.gguf"))

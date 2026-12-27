@@ -104,6 +104,8 @@ See [expert payload health](docs/GGUF_HEALTH.md) for a bounded, verified
 read-only diagnostic of provably zero selected-expert tensors.
 See [whole-model capacity preflight](docs/MODEL_CAPACITY.md) for an honest
 read-only lower bound before attempting to place two or more GGUF checkpoints.
+See [split GGUF preflight](docs/GGUF_SHARDS.md) for grouping every shard of
+one checkpoint as one model; the index does not run that architecture.
 See [qwen35moe structural inventory](docs/QWEN35_MANIFEST.md) for a complete
 read-only graph directory check and paired-layer size bounds on two real
 checkpoints; model execution remains unimplemented.

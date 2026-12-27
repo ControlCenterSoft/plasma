@@ -15,6 +15,7 @@ class ProgressEvidenceTests(unittest.TestCase):
             {"check": "bounded_gguf_tensor_directory", "passed": True},
             {"check": "bounded_gguf_quantized_rows", "passed": True},
             {"check": "two_model_weight_capacity_lower_bound", "passed": True},
+            {"check": "complete_split_model_capacity_preflight", "passed": True},
             {"check": "two_model_bounded_weight_windows", "passed": True},
             {"check": "complete_qwen35_hybrid_inventory", "passed": True},
             {"check": "two_model_selected_expert_subgraph", "passed": True},
