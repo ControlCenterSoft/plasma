@@ -27,7 +27,8 @@ failed stream is drained or quarantined before its host buffers are released.
 This computes a dot product for selected rows, not a complete embedding,
 router, quantized layer, full forward pass or generated token. It does not
 measure physical overlap or keep weights on GPU between calls. The GPU
-allocations are separate from the task placement ledger; integrating them
-with the RAM/VRAM residency scheduler remains future work. This narrow
-experiment carries no milestone points until the full device backend gate
-has end-to-end hardware parity and measured limits.
+allocations in this command are separate from the task placement ledger.
+The optional [resident-row path](GPU_RESIDENT_ROWS.md) uses shared ledger
+accounting instead. This narrow experiment carries no milestone points
+until the full device backend gate has end-to-end hardware parity and
+measured limits.

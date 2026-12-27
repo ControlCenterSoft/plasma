@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <new>
 
 namespace {
 constexpr int kMaxModels = 8;
@@ -65,11 +66,12 @@ struct Slot {
     float *host_vector = nullptr;
     float *host_output = nullptr;
     bool drained = false;
+    bool borrowed_row = false;
 };
 
 void release_slot(Slot &slot) {
     if (slot.stream) cudaStreamDestroy(slot.stream);
-    if (slot.device_row) cudaFree(slot.device_row);
+    if (slot.device_row && !slot.borrowed_row) cudaFree(slot.device_row);
     if (slot.device_vector) cudaFree(slot.device_vector);
     if (slot.device_output) cudaFree(slot.device_output);
     if (slot.host_row) cudaFreeHost(slot.host_row);
@@ -82,6 +84,12 @@ size_t row_size(int kind, int width) {
     if (kind == 23 && width % 256 == 0) return static_cast<size_t>(width / 256) * 136;
     return 0;
 }
+
+struct WeightHandle {
+    unsigned char *address;
+    size_t bytes;
+    bool quarantined;
+};
 }  // namespace
 
 extern "C" int plasma_quantized_dots(const unsigned char *weights,
@@ -144,6 +152,131 @@ extern "C" int plasma_quantized_dots(const unsigned char *weights,
             const cudaError_t drained = cudaStreamSynchronize(slot.stream);
             slot.drained = drained == cudaSuccess;
             if (error == cudaSuccess && drained != cudaSuccess) error = drained;
+        }
+    }
+    if (error == cudaSuccess) {
+        for (int model = 0; model < models; ++model) {
+            if (!std::isfinite(slots[model].host_output[0])) {
+                error = cudaErrorInvalidValue;
+                break;
+            }
+        }
+    }
+    if (error == cudaSuccess) {
+        for (int model = 0; model < models; ++model)
+            results[model] = slots[model].host_output[0];
+    }
+    for (int model = 0; model < models; ++model) {
+        if (slots[model].drained) release_slot(slots[model]);
+    }
+    return static_cast<int>(error);
+}
+
+// Device handles remain owned by the caller's bounded placement pool. Upload
+// completion precedes publication of the handle; execution borrows it only
+// while the caller holds its request lease.
+extern "C" int plasma_quantized_stage(const unsigned char *bytes, size_t count,
+                                       void **result) {
+    if (!bytes || !result || count == 0 || count > 4352) return -1;
+    *result = nullptr;
+    cudaStream_t stream = nullptr;
+    unsigned char *device = nullptr;
+    unsigned char *host = nullptr;
+    cudaError_t error = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
+    if (error == cudaSuccess)
+        error = cudaMalloc(reinterpret_cast<void **>(&device), count);
+    if (error == cudaSuccess)
+        error = cudaMallocHost(reinterpret_cast<void **>(&host), count);
+    if (error == cudaSuccess) {
+        std::memcpy(host, bytes, count);
+        error = cudaMemcpyAsync(device, host, count, cudaMemcpyHostToDevice, stream);
+    }
+    // Even a failed enqueue may have placed work on the stream. Never free
+    // its source until that stream has drained. Failed drains are quarantined.
+    bool drained = true;
+    if (stream) {
+        const cudaError_t sync = cudaStreamSynchronize(stream);
+        drained = sync == cudaSuccess;
+        if (error == cudaSuccess) error = sync;
+    }
+    if (!drained) return static_cast<int>(error);
+    if (stream) cudaStreamDestroy(stream);
+    if (host) cudaFreeHost(host);
+    if (error != cudaSuccess) {
+        if (device) cudaFree(device);
+        return static_cast<int>(error);
+    }
+    WeightHandle *handle = new(std::nothrow) WeightHandle{device, count, false};
+    if (!handle) {
+        cudaFree(device);
+        return static_cast<int>(cudaErrorMemoryAllocation);
+    }
+    *result = handle;
+    return 0;
+}
+
+extern "C" int plasma_quantized_release(void *raw) {
+    if (!raw) return -1;
+    WeightHandle *handle = static_cast<WeightHandle *>(raw);
+    if (handle->quarantined) return static_cast<int>(cudaErrorNotReady);
+    const cudaError_t error = cudaFree(handle->address);
+    if (error == cudaSuccess) delete handle;
+    return static_cast<int>(error);
+}
+
+extern "C" int plasma_quantized_memory_info(size_t *free_bytes,
+                                              size_t *total_bytes) {
+    if (!free_bytes || !total_bytes) return -1;
+    return static_cast<int>(cudaMemGetInfo(free_bytes, total_bytes));
+}
+
+extern "C" int plasma_quantized_resident_dots(void *const *raw_handles,
+                                                const int *types,
+                                                const float *vectors,
+                                                int width, int models,
+                                                float *results) {
+    if (!raw_handles || !types || !vectors || !results || width < 1 ||
+        width > kMaxWidth || models < 2 || models > kMaxModels) return -1;
+    WeightHandle *handles[kMaxModels] = {};
+    for (int model = 0; model < models; ++model) {
+        handles[model] = static_cast<WeightHandle *>(raw_handles[model]);
+        if (!handles[model] || handles[model]->quarantined ||
+            handles[model]->bytes != row_size(types[model], width)) return -1;
+    }
+
+    Slot slots[kMaxModels];
+    const size_t vector_bytes = static_cast<size_t>(width) * sizeof(float);
+    cudaError_t error = cudaSuccess;
+    for (int model = 0; model < models; ++model) {
+        Slot &slot = slots[model];
+        slot.device_row = handles[model]->address;
+        slot.borrowed_row = true;
+        if ((error = cudaStreamCreateWithFlags(&slot.stream,
+                                               cudaStreamNonBlocking)) != cudaSuccess ||
+            (error = cudaMalloc(reinterpret_cast<void **>(&slot.device_vector), vector_bytes)) != cudaSuccess ||
+            (error = cudaMalloc(reinterpret_cast<void **>(&slot.device_output), sizeof(float))) != cudaSuccess ||
+            (error = cudaMallocHost(reinterpret_cast<void **>(&slot.host_vector), vector_bytes)) != cudaSuccess ||
+            (error = cudaMallocHost(reinterpret_cast<void **>(&slot.host_output), sizeof(float))) != cudaSuccess)
+            break;
+        std::memcpy(slot.host_vector, vectors + model * width, vector_bytes);
+        if ((error = cudaMemcpyAsync(slot.device_vector, slot.host_vector,
+                                     vector_bytes, cudaMemcpyHostToDevice,
+                                     slot.stream)) != cudaSuccess) break;
+        dot_row<<<1, kThreads, 0, slot.stream>>>(
+            slot.device_row, slot.device_vector, slot.device_output,
+            width, types[model]);
+        if ((error = cudaGetLastError()) != cudaSuccess ||
+            (error = cudaMemcpyAsync(slot.host_output, slot.device_output,
+                                     sizeof(float), cudaMemcpyDeviceToHost,
+                                     slot.stream)) != cudaSuccess) break;
+    }
+    for (int model = 0; model < models; ++model) {
+        Slot &slot = slots[model];
+        if (slot.stream) {
+            const cudaError_t sync = cudaStreamSynchronize(slot.stream);
+            slot.drained = sync == cudaSuccess;
+            if (!slot.drained) handles[model]->quarantined = true;
+            if (error == cudaSuccess && sync != cudaSuccess) error = sync;
         }
     }
     if (error == cudaSuccess) {

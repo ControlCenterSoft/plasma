@@ -144,3 +144,6 @@ It is an unscored selected-row experiment, not full-model GPU inference.
 The [quantized CUDA row probe](docs/GPU_QUANTIZED_PROBE.md) reads selected
 Q8_0 and IQ4_XS bytes directly on GPU, with explicit synthetic basis checks
 and independent real-file CPU comparison. It is not a full quantized layer.
+The [resident-row GPU probe](docs/GPU_RESIDENT_ROWS.md) keeps two verified
+model slices charged to the common RAM/VRAM ledger across two GPU dot calls.
+It remains a narrow experiment without token generation.
