@@ -154,3 +154,23 @@ The result does not imply that concurrent inference with bounded streaming
 is impossible; such an executor has not yet been validated. No Qwen4
 arithmetic, tokenizer parity or language generation was performed by this
 metadata-only preflight. See [shard-aware limits](GGUF_SHARDS.md).
+
+## Two-model post-attention residual CPU probe — 2026-12-27
+
+The exact published source at `5c8768fd21524d67fddc6ef730c40e4c7d49a575`
+passed **282/282** tests locally and on the GPU host through MGM. With
+deterministic synthetic input vectors and an explicit epsilon of 1e-6,
+`benchmarks.real_post_moe` evaluated one post-attention norm, top-one routed
+and shared MoE phase, and residual add for each of the two installed Qwen35
+files. It traversed **1,154** verified row windows, scheduled **1,150**
+lookahead windows, verified **14,581,760** selected weight bytes and reported
+**65,536 bytes** of peak logical staged weight RAM.
+
+The first file's selected expert 69 produced 2,048 nonzero routed output
+values. The second file's selected expert 120 produced zero routed values;
+its normalized input and final residual output both contained 2,048 nonzero
+values. A nonzero final vector therefore does not establish a healthy routed
+expert. The probe did not compute the preceding attention/recurrent branch,
+read token embeddings, generate tokens, use GPU inference kernels, or compare
+the real residuals with an independent full-model oracle. Scheduled lookahead
+is not a measured physical transfer speedup. See [phase limits](QWEN35_RESIDUAL.md).
