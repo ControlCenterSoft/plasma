@@ -62,7 +62,10 @@ next two-model window starts verified host reads under spare RAM while the
 current window remains leased, with safe cleanup on a bad digest. The separate
 real-row parity command and tokenizer gate cover only selected rows and text
 cases; neither decodes a complete language model.
-All eight checks are visible without changing the default 30% score. A separate
+The ninth check validates a complete qwen35moe tensor-directory shape inventory
+and paired per-layer size bounds for two models; it reads no weight payload and
+does not run the recurrent, attention or expert graph. All nine checks are
+visible without changing the default 30% score. A separate
 manual chunked CUDA smoke command also passed on the target GPU; see
 [hardware validation](HARDWARE_VALIDATION.md).
 An opt-in bounded pinned-host CUDA stream path can now submit two model
@@ -95,6 +98,10 @@ windows of six selected rows from both real GGUF files. It prefetches the next
 window's two model rows into spare RAM while the current window is leased.
 This remains unscored until full model execution and numerical parity are
 validated.
+The [qwen35moe structural inventory](QWEN35_MANIFEST.md) validates all tensor
+names and shape relations for two installed checkpoints without loading their
+weights. Its per-layer bound is not an executable placement plan, so the
+10-point full-model reader gate remains open.
 
 The adapter in `plasma/cuda_device.py` passed a bounded round-trip with the
 real driver. On a real GPU,

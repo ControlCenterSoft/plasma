@@ -84,6 +84,9 @@ See [GGUF index limits](docs/GGUF_INDEX.md) for the file-format subset.
 See [GGUF numerical reference](docs/GGUF_MATRIX.md) for the supported matrix types.
 See [whole-model capacity preflight](docs/MODEL_CAPACITY.md) for an honest
 read-only lower bound before attempting to place two or more GGUF checkpoints.
+See [qwen35moe structural inventory](docs/QWEN35_MANIFEST.md) for a complete
+read-only graph directory check and paired-layer size bounds on two real
+checkpoints; model execution remains unimplemented.
 See [bounded weight windows](docs/STREAMING.md) for a request-scoped path
 through multiple model blocks when their total exceeds RAM plus VRAM. It can
 prefetch the next window's verified host bytes within spare logical RAM;
