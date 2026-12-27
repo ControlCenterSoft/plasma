@@ -80,7 +80,9 @@ See [GGUF index limits](docs/GGUF_INDEX.md) for the file-format subset.
 See [GGUF numerical reference](docs/GGUF_MATRIX.md) for the supported matrix types.
 The optional `python -m benchmarks.real_gguf_rows` command verifies two
 selected rows from separate local GGUF files, with GPU transfer/readback when
-`--hardware` is supplied. It does not perform language-model inference.
+`--hardware` is supplied. With `--hardware --tier-switch`, it keeps one row
+from each real model resident and reverses which row occupies VRAM when the
+task priority changes. It does not perform language-model inference.
 See [tokenizer limits](docs/TOKENIZER.md) for the tested text path.
 See [exclusive tier placement](docs/TIERED_TASKS.md) for memory limits.
 See [chunked transfer limits](docs/CHUNKED_DEVICE.md) for the upload path.

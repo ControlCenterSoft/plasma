@@ -65,6 +65,35 @@ class TieredTaskTests(unittest.TestCase):
             pool.ledger.check()
         self.assertFalse(device.live)
 
+    def test_hot_model_switches_tiers_when_only_one_block_fits_gpu(self):
+        a, b = self.block("a"), self.block("b")
+        device = Device()
+
+        def tasks(a_heat, b_heat):
+            return [Task("chat", "a", (Demand(a, a_heat),)),
+                    Task("code", "b", (Demand(b, b_heat),))]
+
+        self.assertEqual(tuple(block.model for block in
+                               plan_tiered_tasks(tasks(1, 9), 4, 4).gpu_only),
+                         ("b",))
+        with ModelPool(4, 4, device) as pool:
+            for a_heat, b_heat, hot, cold in ((9, 1, "a", "b"),
+                                               (1, 9, "b", "a")):
+                with use_tiered_tasks(pool, tasks(a_heat, b_heat)) as session:
+                    self.assertEqual(session.placement.actual_gpu,
+                                     ((hot, "weights"),))
+                    self.assertEqual(session.placement.ram_only,
+                                     ((cold, "weights"),))
+                    self.assertIsNone(session.blocks[(hot, "weights")].data)
+                    self.assertIn(session.blocks[(hot, "weights")].device_handle,
+                                  device.live)
+                    self.assertEqual(session.blocks[(cold, "weights")].data,
+                                     cold.encode() + b"___")
+                    self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
+                                     (4, 4))
+            pool.ledger.check()
+        self.assertFalse(device.live)
+
     def test_fragmented_gpu_capacity_falls_back_to_feasible_subset(self):
         blocks = []
         for model, size in (("large", 7), ("small_a", 5), ("small_b", 5)):

@@ -21,6 +21,11 @@ distinct totals and 2,000,000 state visits; if it reaches either bound
 before finding a placement it
 reports a search-limit error, which is not proof the batch cannot fit.
 Planning happens before staging, so this fallback holds no device memory.
+Mandatory RAM relief now considers the task's preferred GPU blocks before
+breaking ties by block size. With one GPU slot for two equal-sized model
+blocks, a change in task heat can exchange which model occupies GPU, while
+the other remains in RAM. The exact subset fallback still handles cases
+where choosing the preferred block first would not fit the required bytes.
 Normal upload groups use as many
 parallel reads as fit that RAM buffer; groups proceed in sequence when RAM is
 smaller. On a failed transfer or digest check, the pool releases reservations
@@ -68,3 +73,12 @@ reference requires RAM bytes and therefore uses the original `use_tasks`
 mode. A 15-point measured device
 backend milestone and the 15-point real two-model inference milestone remain
 unpassed.
+
+On an authorized GPU host with two different GGUF checkpoints, the optional
+`python -m benchmarks.real_gguf_rows first.gguf tensor-a second.gguf tensor-b
+--hardware --tier-switch` probe selects one bounded row from each model. It
+keeps both rows resident under a RAM budget of one larger row and a GPU budget
+of one larger row, then reverses the hot task. GPU bytes are downloaded and
+checked against the selected span's digest and a one-coefficient CPU oracle.
+This is a row-level placement check; the full checkpoints are never loaded
+into VRAM by this probe.

@@ -73,6 +73,10 @@ marks, Cyrillic, emoji, whitespace and explicitly allowed control tokens.
 We also tested 200 deterministic generated strings separately. This proves
 the bounded text path for those inputs; it is not an exhaustive tokenizer
 proof, a complete model reader or language-model decoding.
+The optional real-file tier-switch probe keeps one selected row from each of
+two models in RAM/VRAM, reverses their placement as task heat changes, and
+checks byte integrity and bounded CPU arithmetic. It remains unscored:
+switching two rows is not seamless whole-model inference.
 
 The adapter in `plasma/cuda_device.py` passed a bounded round-trip with the
 real driver. On a real GPU,

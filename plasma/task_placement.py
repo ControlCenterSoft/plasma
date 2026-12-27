@@ -135,7 +135,7 @@ class TieredPlan:
 
 
 def _host_relief(blocks: tuple[ModelBlock, ...], needed: int,
-                 free_gpu: int) -> set[Key]:
+                 free_gpu: int, preferred_gpu: frozenset[Key]) -> set[Key]:
     """Find GPU blocks that release enough RAM without overbooking VRAM.
 
     The usual largest-first choice is cheap, but can reject a feasible batch
@@ -148,7 +148,12 @@ def _host_relief(blocks: tuple[ModelBlock, ...], needed: int,
         return set()
     if needed > free_gpu:
         raise BufferError("tiered placement cannot fit host blocks")
-    candidates = sorted(blocks, key=lambda item: (-item.size, item.model, item.name))
+    # A size-only choice can offload a cold model even when a hotter block
+    # with the same footprint is the task's preferred GPU resident. Keep the
+    # capacity fallback, but honor the task plan before choosing by size.
+    candidates = sorted(blocks, key=lambda item: (
+        (item.model, item.name) not in preferred_gpu,
+        -item.size, item.model, item.name))
     chosen: set[Key] = set()
     used = 0
     for block in candidates:
@@ -218,7 +223,8 @@ def plan_tiered_tasks(tasks: list[Task], ram_bytes: int,
     # avoids rejecting feasible combinations after largest-first gets stuck.
     optional = tuple(block for block in blocks
                      if (block.model, block.name) not in gpu_keys)
-    relief = _host_relief(optional, host_bytes - ram_bytes, gpu_bytes - used_gpu)
+    relief = _host_relief(optional, host_bytes - ram_bytes, gpu_bytes - used_gpu,
+                          frozenset(base.preferred_gpu))
     gpu_keys.update(relief)
     moved = sum(block.size for block in optional
                 if (block.model, block.name) in relief)
