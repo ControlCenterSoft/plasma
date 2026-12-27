@@ -29,8 +29,11 @@ _I32 = Struct("<i")
 _F32 = Struct("<f")
 _VALUE_BYTES = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4,
                 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+# GGUF v3 block geometries. Q5_K/Q6_K can be indexed and staged exactly,
+# but this reader does not decode their quantized arithmetic.
 _EXACT_TENSOR_BLOCKS = {0: (1, 4), 1: (1, 2), 2: (32, 18),
-                        8: (32, 34), 23: (256, 136)}
+                        8: (32, 34), 13: (256, 176), 14: (256, 210),
+                        23: (256, 136)}
 MAX_ROW_SLICE_BYTES = 64 * 1024 * 1024
 _TOKENIZER_ARRAYS = {"tokens": 8, "merges": 8, "added_tokens": 8, "scores": 6,
                      "token_type": 5}

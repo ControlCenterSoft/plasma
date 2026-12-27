@@ -14,6 +14,7 @@ class ProgressEvidenceTests(unittest.TestCase):
             {"check": "two_model_cpu_reference_execution", "passed": True},
             {"check": "bounded_gguf_tensor_directory", "passed": True},
             {"check": "bounded_gguf_quantized_rows", "passed": True},
+            {"check": "two_model_weight_capacity_lower_bound", "passed": True},
             {"check": "qwen2_byte_bpe_synthetic", "passed": True},
             {"check": "exclusive_ram_gpu_multi_model_placement", "passed": True},
             {"check": "chunked_verified_device_upload", "passed": True}])

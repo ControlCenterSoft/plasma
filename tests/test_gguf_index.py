@@ -180,6 +180,32 @@ class GGUFIndexTests(unittest.TestCase):
             with pool.lease("opaque", "quant") as resident:
                 self.assertTrue(resident.data.startswith(b"quantized-payload"))
 
+    def test_q5_k_and_q6_k_exact_geometry_without_cpu_arithmetic(self):
+        q5 = bytes(range(176))
+        q6 = bytes(range(210))
+        path = self.write("k-blocks.gguf", fixture([
+            ("q5", (256, 2), 13, q5 + q5),
+            ("q6", (256, 1), 14, q6)]))
+        index = read_gguf_index(path)
+        self.assertEqual([(t.type_code, t.size, t.exact_payload_size)
+                          for t in index.tensors],
+                         [(13, 352, True), (14, 210, True)])
+        a = index.block_rows("model-a", "q5", 1, 1)
+        b = index.block_rows("model-b", "q6", 0, 1)
+        self.assertEqual((a.offset, a.size, b.size),
+                         (index.tensors[0].offset + 176, 176, 210))
+        with ModelPool(386, 0) as pool:
+            pool.stage(a, prefer_gpu=False).result()
+            pool.stage(b, prefer_gpu=False).result()
+            with pool.lease("model-a", a.name) as resident:
+                self.assertEqual(resident.data, q5)
+            with pool.lease("model-b", b.name) as resident:
+                self.assertEqual(resident.data, q6)
+        malformed = self.write("bad-k.gguf", fixture([
+            ("q5", (255, 1), 13, q5)]))
+        with self.assertRaisesRegex(ValueError, "block aligned"):
+            read_gguf_index(malformed)
+
     def test_mutated_file_is_rejected_by_index_and_pool(self):
         path = self.write("weights.gguf", fixture(self.matrices()))
         index = read_gguf_index(path)

@@ -78,6 +78,8 @@ The [two-model CPU reference](docs/REFERENCE_BATCH.md) describes the
 end-to-end file, placement and arithmetic check and its limits.
 See [GGUF index limits](docs/GGUF_INDEX.md) for the file-format subset.
 See [GGUF numerical reference](docs/GGUF_MATRIX.md) for the supported matrix types.
+See [whole-model capacity preflight](docs/MODEL_CAPACITY.md) for an honest
+read-only lower bound before attempting to place two or more GGUF checkpoints.
 The optional `python -m benchmarks.real_gguf_rows` command verifies two
 selected rows from separate local GGUF files, with GPU transfer/readback when
 `--hardware` is supplied. With `--hardware --tier-switch`, it keeps one row

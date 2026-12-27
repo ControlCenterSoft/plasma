@@ -53,10 +53,12 @@ admission against a simulated device. A fifth check exercises the original
 byte-level BPE text path with two synthetic `gpt2`/`qwen2` vocabularies and
 an ASCII split oracle. A sixth check evaluates bounded F32, F16, Q4_0 and
 Q8_0 and IQ4_XS GGUF rows, including two independent synthetic files with numerical
-results, selective integrity checks and malformed-format cases. The separate
+results, selective integrity checks and malformed-format cases. A seventh
+check inspects two or more whole GGUF tensor directories to find a lower
+bound on RAM/VRAM shortfall without loading the complete weights. The separate
 real-row parity command and tokenizer gate cover only selected rows and text
 cases; neither decodes a complete language model.
-All six checks are visible without changing the default 30% score. A separate
+All seven checks are visible without changing the default 30% score. A separate
 manual chunked CUDA smoke command also passed on the target GPU; see
 [hardware validation](HARDWARE_VALIDATION.md).
 For tokenizer evidence, run on the authorized host (replace both paths):
@@ -77,6 +79,10 @@ The optional real-file tier-switch probe keeps one selected row from each of
 two models in RAM/VRAM, reverses their placement as task heat changes, and
 checks byte integrity and bounded CPU arithmetic. It remains unscored:
 switching two rows is not seamless whole-model inference.
+The [model capacity preflight](MODEL_CAPACITY.md) can establish that current
+RAM and GPU headroom is insufficient even for known exact tensor bytes. It
+does not award points or claim a feasible execution plan when the shortfall is
+zero.
 
 The adapter in `plasma/cuda_device.py` passed a bounded round-trip with the
 real driver. On a real GPU,
