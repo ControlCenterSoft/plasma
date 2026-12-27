@@ -15,9 +15,10 @@ from tests.test_gguf_matrix import _gguf
 
 
 def _checkpoint(path: Path, scores: tuple[float, float],
-                *, corrupt_shared: bool = False):
+                *, corrupt_shared: bool = False, zero_down: bool = False):
     identity = [[1.0, 0.0], [0.0, 1.0]]
-    down = [identity, [[2.0, 0.0], [0.0, 3.0]]]
+    down = ([[[0.0, 0.0], [0.0, 0.0]]] * 2 if zero_down else
+            [identity, [[2.0, 0.0], [0.0, 3.0]]])
     tensors = [
         ("blk.0.ffn_gate_inp.weight", (2, 2), 0,
          pack("<4f", scores[0], 0.0, scores[1], 0.0)),
@@ -86,6 +87,18 @@ class MoETests(unittest.TestCase):
                 execute_qwen35_moe_subgraph(
                     (first, replace(first, path=str(alias))),
                     ((1.0, 2.0),) * 2, 0, 1)
+
+    def test_zero_routed_down_is_reported_without_hiding_shared_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            first = _checkpoint(Path(folder) / "first.gguf", (1.0, 2.0))
+            zero = _checkpoint(Path(folder) / "zero.gguf", (2.0, 1.0),
+                               zero_down=True)
+            result = execute_qwen35_moe_subgraph(
+                (first, zero), ((1.0, 2.0),) * 2, 0, 2)
+        self.assertEqual(result.routed_nonzero[1], 0)
+        self.assertEqual(result.shared_nonzero[1], 2)
+        self.assertEqual(result.shared_gates[1], 0.5)
+        self.assertTrue(all(value > 0.0 for value in result.outputs[1]))
 
 
 if __name__ == "__main__":

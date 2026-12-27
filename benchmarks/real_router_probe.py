@@ -73,6 +73,7 @@ def run(file_a: str, file_b: str, *, layer: int = 0, top_k: int = 2,
             "verified_weight_bytes": result.verified_bytes,
             "peak_logical_ram_budget_bytes": result.ram_budget_bytes,
             "routed_nonzero_values": list(result.routed_nonzero),
+            "routed_all_zero": [count == 0 for count in result.routed_nonzero],
             "shared_nonzero_values": list(result.shared_nonzero),
             "nonzero_outputs": [sum(value != 0.0 for value in output)
                                 for output in result.outputs],

@@ -33,9 +33,11 @@ diagnostic composition with separate bounded staging phases, not a weighted
 multi-expert model layer. On the recorded dense input, the first model's
 chosen expert 69 produced 2048 nonzero output values. The second model's
 chosen expert 102 produced an all-zero output despite a nonzero router
-score. Its weight content requires separate validation before this file
-can serve as a two-model inference oracle. The diagnostic does not infer a
-general checkpoint defect from this single input and layer.
+score. Follow-up read-only scans found its entire layer-0 selected-expert
+down tensor (184,549,376 bytes) contains only zero bytes. Its selected
+gate also had zero IQ4_XS base scales in all 4,096 quantized blocks; this
+checkpoint cannot qualify as a two-model inference oracle on this layer.
+See [bounded MoE execution](QWEN35_MOE.md) for additional layer-5 evidence.
 
 These are **raw candidate scores**, not an architecture-specific MoE
 forward pass. GGUF tensor shape alone does not establish whether the model

@@ -35,6 +35,28 @@ configuration. The diagnostic recomputes the raw router in its existing
 report, so its I/O tally in `bounded_moe_subgraph` includes a second router
 pass. It does not imply physical GPU overlap.
 
+On two installed checkpoints with `--top-k 8`, the read-only layer-0 run
+visited 4,737 paired windows, scheduled lookahead in 4,727 of them and
+verified 50,806,784 bytes under a 65,536-byte peak logical staging budget.
+The first file had nonzero routed and shared outputs; the second had a
+nonzero shared output but all selected routed outputs were zero. Layer 5
+also visited 4,737 windows and verified 49,332,224 bytes, with the same
+zero-routed outcome for the second file. Both final MoE vectors were nonzero
+because the shared expert contributed. This is not a two-model parity proof.
+
+The second checkpoint needs qualification before it can serve as an
+inference oracle. A full read-only scan found every one of the 184,549,376
+bytes in its layer-0 `ffn_down_exps.weight` tensor zero. For selected
+experts 102 (layer 0) and 146 (layer 5), all 4,096 IQ4_XS block
+base scales in each gate tensor were zero. The layer-5 down tensor has
+nonzero raw bytes overall, yet its selected expert 146 had zero base scales
+in all 4,096 blocks. The published
+[IQ4_XS layout](https://github.com/ggml-org/llama.cpp/blob/master/ggml/src/ggml-common.h)
+stores the base scale in
+the first two bytes of each 136-byte block; a zero base scale produces
+zero decoded weights. This identifies a checkpoint data limitation for the
+tested experts, without establishing how those bytes were produced.
+
 This subgraph takes an already prepared hidden vector. It does not run
 embedding, normalization, attention, the gated recurrent branch, residuals,
 KV cache or next-token sampling. It does not establish parity with an

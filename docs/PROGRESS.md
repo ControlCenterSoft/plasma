@@ -120,6 +120,9 @@ automatic expert weighting or GPU arithmetic. The separate
 [bounded MoE subgraph](QWEN35_MOE.md) now applies an explicit Qwen35 top-k
 weighting rule and evaluates shared plus routed experts; it remains a CPU
 reference without a full model forward or a real-checkpoint numerical oracle.
+The second installed checkpoint has all-zero layer-0 routed down bytes and
+zero selected gate block scales in layers 0 and 5. The readiness score cannot
+count these partial runs as two healthy concurrent model decodes.
 The unscored check remains separate from the complete reader, two-model
 inference and hardware parity gates. The percentage stays at 40% on the
 measured host because none of those remaining gates have a passing full-model

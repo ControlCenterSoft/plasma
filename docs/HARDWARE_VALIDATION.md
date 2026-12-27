@@ -81,8 +81,12 @@ relative and absolute tolerances of 1e-5 for basis weights and 1e-4 for
 dense products. Additional zero rows matched but provide weak evidence.
 This compares bounded rows on CPU, not a complete inference result. The
 layer-0 selected-expert probe also executed both files through 512 windows
-and 5,177,344 verified bytes; the second file's selected gate/up activations
-were nonzero, but its final down output was zero.
+and 5,177,344 verified bytes; the second file's final routed output was zero.
+Later read-only inspection found its full 184,549,376-byte layer-0 down
+tensor contains only zero bytes. Its selected gate's IQ4_XS base scales
+were zero in all 4,096 blocks; the up tensor had nonzero scales in 1,960
+of its selected expert's 4,096 blocks. The file's provenance and conversion
+path remain unverified.
 
 ## Bounded router candidate — 2026-12-27
 
