@@ -75,7 +75,7 @@ sigmoid-gated shared expert for two or more GGUF files through bounded,
 independently verified CPU windows. A synthetic numerical oracle validates
 the arithmetic, but there is no independent full real-model MoE oracle yet.
 None of these checks runs attention, the recurrent path or token generation. All
-sixteen checks are visible without changing the default 30% score. The
+seventeen checks are visible without changing the default 30% score. The
 thirteenth check scans a selected expert's complete gate/up/down payload in
 verified, bounded windows for provably zero dequantization scales. It is a
 read-only diagnostic, not numerical parity or a viable model. See
@@ -91,6 +91,10 @@ sixteenth check reads verified token-embedding rows from multiple model
 files in bounded parallel waves and returns independent CPU vectors. It
 connects token IDs to weight data but executes no layer or token generation.
 See [embedding limits](QWEN35_EMBEDDING.md). A separate
+seventeenth check normalizes externally supplied final hidden states for
+multiple real or fixture models and reads only selected output rows. Those
+partial logits cannot determine the next token without the complete graph
+and vocabulary. See [final head limits](QWEN35_HEAD.md). A separate
 manual chunked CUDA smoke command also passed on the target GPU; see
 [hardware validation](HARDWARE_VALIDATION.md).
 An opt-in bounded pinned-host CUDA stream path can now submit two model

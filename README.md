@@ -106,6 +106,8 @@ See [post-MoE residual](docs/QWEN35_RESIDUAL.md) for verified RMS norm
 weights and the residual addition around that bounded CPU subgraph.
 See [token embedding lookup](docs/QWEN35_EMBEDDING.md) for two or more
 independent text-to-vector reads under a shared, bounded RAM budget.
+See [selected final logits](docs/QWEN35_HEAD.md) for a bounded final-norm
+and output-row CPU reference on externally supplied hidden vectors.
 See [expert payload health](docs/GGUF_HEALTH.md) for a bounded, verified
 read-only diagnostic of provably zero selected-expert tensors.
 See [whole-model capacity preflight](docs/MODEL_CAPACITY.md) for an honest
