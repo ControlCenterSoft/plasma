@@ -244,3 +244,39 @@ RAM/VRAM migration, full inference, or token generation. See
 [CUDA arithmetic limits](GPU_F32_PROBE.md).
 The recomputed hardware plus two-tokenizer report stayed at **40/100**,
 `production_ready=false`, with **18/18** narrow unscored checks passing.
+
+## Direct Q8_0 and IQ4_XS GPU row arithmetic — 2026-12-28
+
+The original CUDA source at implementation commit
+`a8fa18571f55ffff09d46fed671151c4cf4b56d7` compiled locally on the
+authorized RTX 2080 Ti host. **297/297** unit tests passed locally and there.
+An initial real-file probe rejected the selected router row because its GGUF
+type is F32. Metadata inspection showed that token embedding row 0 is Q8_0
+in the first installed file and IQ4_XS in the separately downloaded official
+checkpoint. The corrected probe selected those two rows explicitly and
+verified **3,264 original weight bytes** under a **3,264-byte shared logical
+RAM limit** while both model leases were active.
+
+The kernel read both raw quantized formats on GPU in separate streams, without
+host dequantization of its input weights. Six one-hot checks exercised signed
+Q8 values and both IQ4 nibble planes. On the real files the CPU/GPU pairs
+were **0.1909885309 / 0.1909885705** and
+**-0.1691365236 / -0.1691364944**, absolute differences **3.96e-8** and
+**2.92e-8**. Both selected rows had nonzero decoded weights. The exact
+alternative file SHA-256 matched
+`1d45a7093b28d834ec54728eea0c7a3f231b204406f2d5ac13a90f2d17373a37`.
+One sampled layer-0 expert (69) had nonzero scale units in all three
+gate/up/down parts. This does not certify every tensor or a full model.
+The separate bounded CPU post-attention probe selected expert 120 in the
+alternative file and returned **2,048 nonzero routed values** from synthetic
+input, versus zero routed values observed earlier at the same probe scope
+with the old second file. It traversed 1,154 verified windows across both
+files. This is a useful candidate check, not an independent full-model
+numerical oracle.
+
+With the first and alternative files, the real two-tokenizer fixture matched
+**26/26 cases for each**, and the hardware report remained **40/100**,
+`production_ready=false`, with **19/19** additional checks. GPU allocations
+are still separate from the task placement ledger, no physical stream
+overlap was measured, and the probe did not generate tokens. No active model
+or service was switched. See [quantized probe limits](GPU_QUANTIZED_PROBE.md).

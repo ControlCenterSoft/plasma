@@ -18,7 +18,7 @@ python3 -m benchmarks.real_quantized_cuda /trusted/first.gguf /trusted/second.gg
   --library /tmp/plasma-quantized-dots.so
 ```
 
-The default rows select layer-0 router row 69 from a Q8_0 file and token
+The default rows select token embedding row 0 from a Q8_0 file and token
 embedding row 0 from an IQ4_XS file, both 2048 elements wide. A different
 pair can be selected with `--tensor-a`, `--tensor-b`, `--row-a`, `--row-b`.
 Only two to eight aligned rows of at most 4096 elements are accepted. A

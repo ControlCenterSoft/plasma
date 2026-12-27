@@ -48,9 +48,9 @@ def synthetic_basis_checks(gpu: QuantizedDots) -> int:
 
 
 def run(file_a: str, file_b: str, library: str, *,
-        tensor_a: str = "blk.0.ffn_gate_inp.weight",
+        tensor_a: str = "token_embd.weight",
         tensor_b: str = "token_embd.weight",
-        row_a: int = 69, row_b: int = 0) -> dict:
+        row_a: int = 0, row_b: int = 0) -> dict:
     paths = (Path(file_a).resolve(), Path(file_b).resolve())
     if len({(stat(path).st_dev, stat(path).st_ino) for path in paths}) != 2:
         raise ValueError("two distinct GGUF files required")
@@ -108,9 +108,9 @@ if __name__ == "__main__":
     parser.add_argument("file_a")
     parser.add_argument("file_b")
     parser.add_argument("--library", required=True)
-    parser.add_argument("--tensor-a", default="blk.0.ffn_gate_inp.weight")
+    parser.add_argument("--tensor-a", default="token_embd.weight")
     parser.add_argument("--tensor-b", default="token_embd.weight")
-    parser.add_argument("--row-a", type=int, default=69)
+    parser.add_argument("--row-a", type=int, default=0)
     parser.add_argument("--row-b", type=int, default=0)
     args = parser.parse_args()
     print(json.dumps(run(args.file_a, args.file_b, args.library,
