@@ -65,6 +65,9 @@ cases; neither decodes a complete language model.
 All eight checks are visible without changing the default 30% score. A separate
 manual chunked CUDA smoke command also passed on the target GPU; see
 [hardware validation](HARDWARE_VALIDATION.md).
+An opt-in bounded pinned-host CUDA stream path can now submit two model
+uploads concurrently. Its separate smoke test and simulated-driver ordering
+test are unscored; no physical DMA overlap or inference parity is inferred.
 For tokenizer evidence, run on the authorized host (replace both paths):
 
 ```bash

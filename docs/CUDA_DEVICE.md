@@ -28,6 +28,25 @@ the [chunked pool path](CHUNKED_DEVICE.md). These calls have simulated-driver
 coverage and a bounded two-block hardware smoke check. They do not prove
 simultaneous DMA or inference.
 
+An opt-in `CudaDeviceAdapter(async_upload=True, pinned_budget_bytes=N)` path
+uses CUDA page-locked host memory and a separate nonblocking stream for each
+concurrent upload. The shared pinned allocation never exceeds `N` bytes;
+when it is full, an upload falls back to the synchronous path. The stream
+is synchronized before a device handle is exposed to the pool. Ordinary
+two-worker `ModelPool.stage` calls can submit two transfers before either
+completes. This path does not change the default adapter behavior, does not
+make oversized chunk writes asynchronous and does not guarantee simultaneous
+DMA on a device with a single copy engine. If a failed stream cannot be
+drained, its allocations are quarantined instead of freeing memory that a
+DMA might still read; the adapter refuses to close in that state.
+
+`python -m benchmarks.cuda_async_smoke` tests two independent 256 KiB
+file-backed blocks on an NVIDIA GPU and checks byte-for-byte readback and
+cleanup. The unit test forces both uploads to enqueue before either stream
+finishes. A successful smoke test proves the CUDA calls work on the device;
+it does not measure overlap, speedup, inference correctness or external
+VRAM pressure. The 15-point measured device backend gate remains open.
+
 The manual `python -m benchmarks.cuda_smoke` command uses two locally
 generated 256 KiB blocks. It verifies both transfers, compares downloaded
 bytes, checks residency accounting and releases allocations. It requires a
@@ -43,9 +62,9 @@ contract only. They are **not** evidence that the hardware adapter works.
 The 5-point round-trip gate passed on the real GPU in the recorded run.
 `python -m benchmarks.progress --hardware` runs it before counting the gate;
 without that option, the report does not count historical evidence. The remaining
-15-point device backend gate requires measured GPU memory limits, async
-overlap and inference parity. CUDA kernels, pinned staging buffers and
-simultaneous LLM inference are separate work.
+15-point device backend gate requires measured GPU memory limits, actual
+async overlap and inference parity. CUDA kernels and simultaneous LLM
+inference are separate work.
 
 API contracts were checked against NVIDIA's public CUDA Driver API
 documentation for [primary contexts](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__PRIMARY__CTX.html),

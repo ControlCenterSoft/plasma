@@ -66,6 +66,10 @@ oversized device streams in the same multi-model request.
 When a device reports free VRAM, admission also checks that estimate and
 pending reservations; an optional safety headroom is configurable. This
 cannot guarantee a later CUDA allocation will succeed.
+An opt-in bounded page-locked CUDA path now permits two model staging workers
+to enqueue uploads on separate nonblocking streams and only exposes handles
+after stream completion. The default synchronous adapter remains available;
+neither path provides a GPU inference kernel or a measured DMA speedup.
 
 Run `python -m benchmarks.progress` for the current, test-gated milestone
 percentage and its exact criteria. This is a planning metric, not a claim that

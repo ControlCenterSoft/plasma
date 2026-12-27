@@ -1,7 +1,7 @@
-"""Original, synchronous CUDA Driver API adapter for verified weight bytes.
+"""Original CUDA Driver API adapter for verified weight bytes.
 
-No inference kernels, streams or asynchronous GPU transfers are provided.
-The host bytes must remain alive until the synchronous upload returns.
+Optional bounded pinned-host uploads use independent nonblocking CUDA streams.
+No inference kernels are provided and upload only returns a completed handle.
 """
 
 import ctypes
@@ -32,9 +32,13 @@ class CudaDeviceAdapter:
     device handles before the CUDA context is released.
     """
 
-    def __init__(self, ordinal: int = 0, library=None):
+    def __init__(self, ordinal: int = 0, library=None, *,
+                 async_upload: bool = False,
+                 pinned_budget_bytes: int = 8 * 1024 * 1024):
         if not isinstance(ordinal, int) or ordinal < 0:
             raise ValueError("invalid CUDA device ordinal")
+        if type(async_upload) is not bool or type(pinned_budget_bytes) is not int or pinned_budget_bytes <= 0:
+            raise ValueError("invalid asynchronous upload settings")
         try:
             self._lib = library if library is not None else ctypes.CDLL("libcuda.so.1")
         except OSError as error:
@@ -52,9 +56,23 @@ class CudaDeviceAdapter:
         self._bind("cuMemGetInfo_v2", [ctypes.POINTER(ctypes.c_size_t),
                                        ctypes.POINTER(ctypes.c_size_t)])
         self._bind("cuGetErrorString", [ctypes.c_int, ctypes.POINTER(ctypes.c_char_p)])
+        if async_upload:
+            self._bind("cuMemHostAlloc", [ctypes.POINTER(ctypes.c_void_p),
+                                          ctypes.c_size_t, ctypes.c_uint])
+            self._bind("cuMemFreeHost", [ctypes.c_void_p])
+            self._bind("cuStreamCreate", [ctypes.POINTER(ctypes.c_void_p), ctypes.c_uint])
+            self._bind("cuStreamSynchronize", [ctypes.c_void_p])
+            self._bind("cuStreamDestroy_v2", [ctypes.c_void_p])
+            self._bind("cuMemcpyHtoDAsync_v2", [ctypes.c_uint64, ctypes.c_void_p,
+                                                 ctypes.c_size_t, ctypes.c_void_p])
         self._lock = RLock()
         self._owner = object()
         self._live: dict[int, CudaBuffer] = {}
+        self._async_upload = async_upload
+        self._pinned_budget_bytes = pinned_budget_bytes
+        self._pinned_bytes = 0
+        self._inflight_uploads = 0
+        self._quarantined: list[tuple[int, ctypes.c_void_p, ctypes.c_void_p]] = []
         self._closed = False
         self._check("cuInit", self._lib.cuInit(0))
         device = ctypes.c_int()
@@ -110,6 +128,11 @@ class CudaDeviceAdapter:
         with self._lock:
             return sum(handle.size for handle in self._live.values())
 
+    @property
+    def pinned_bytes(self) -> int:
+        with self._lock:
+            return self._pinned_bytes
+
     def allocate(self, size: int) -> CudaBuffer:
         """Reserve device bytes for bounded, synchronous chunk writes."""
         if type(size) is not int or size <= 0:
@@ -138,9 +161,33 @@ class CudaDeviceAdapter:
                 handle.address + offset, ctypes.cast(source, ctypes.c_void_p), len(data)))
 
     def upload(self, data: bytes) -> CudaBuffer:
-        """Synchronously allocate and copy one immutable host buffer."""
+        """Return a ready handle; optionally overlap bounded DMA submissions.
+
+        With async_upload enabled, each concurrent caller gets its own CUDA
+        stream and page-locked source. If the shared pinned budget is full,
+        this call uses the original synchronous path instead. A handle is
+        never published until its stream has completed successfully.
+        """
         if not isinstance(data, bytes) or not data:
             raise ValueError("CUDA upload requires nonempty bytes")
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("CUDA adapter is closed")
+            async_path = (self._async_upload and
+                          len(data) <= self._pinned_budget_bytes - self._pinned_bytes)
+            if async_path:
+                self._pinned_bytes += len(data)
+                self._inflight_uploads += 1
+        if async_path:
+            try:
+                return self._upload_pinned(data)
+            finally:
+                with self._lock:
+                    self._pinned_bytes -= len(data)
+                    self._inflight_uploads -= 1
+        return self._upload_synchronous(data)
+
+    def _upload_synchronous(self, data: bytes) -> CudaBuffer:
         with self._lock, self._current():
             pointer = ctypes.c_uint64()
             self._check("cuMemAlloc_v2", self._lib.cuMemAlloc_v2(
@@ -155,6 +202,67 @@ class CudaDeviceAdapter:
             handle = CudaBuffer(pointer.value, len(data), self._owner)
             self._live[pointer.value] = handle
             return handle
+
+    def _upload_pinned(self, data: bytes) -> CudaBuffer:
+        pointer = ctypes.c_uint64()
+        host = ctypes.c_void_p()
+        stream = ctypes.c_void_p()
+        synchronized = False
+        with self._current():
+            try:
+                with self._lock:
+                    self._check("cuMemAlloc_v2", self._lib.cuMemAlloc_v2(
+                        ctypes.byref(pointer), len(data)))
+                    self._check("cuMemHostAlloc", self._lib.cuMemHostAlloc(
+                        ctypes.byref(host), len(data), 0))
+                    if not host.value:
+                        raise RuntimeError("CUDA returned a null pinned host buffer")
+                    ctypes.memmove(host, data, len(data))
+                    # CU_STREAM_NON_BLOCKING avoids implicit stream-0 ordering.
+                    self._check("cuStreamCreate", self._lib.cuStreamCreate(
+                        ctypes.byref(stream), 1))
+                    if not stream.value:
+                        raise RuntimeError("CUDA returned a null upload stream")
+                    self._check("cuMemcpyHtoDAsync_v2", self._lib.cuMemcpyHtoDAsync_v2(
+                        pointer.value, host, len(data), stream))
+                # Other workers may enqueue and complete their own transfers
+                # while this caller waits; the primary context is per-thread.
+                result = self._lib.cuStreamSynchronize(stream)
+                synchronized = result == 0
+                self._check("cuStreamSynchronize", result)
+                with self._lock:
+                    self._check("cuStreamDestroy_v2", self._lib.cuStreamDestroy_v2(stream))
+                    stream = ctypes.c_void_p()
+                    self._check("cuMemFreeHost", self._lib.cuMemFreeHost(host))
+                    host = ctypes.c_void_p()
+                    handle = CudaBuffer(pointer.value, len(data), self._owner)
+                    self._live[pointer.value] = handle
+                    return handle
+            except BaseException:
+                with self._lock:
+                    if stream.value and not synchronized:
+                        # Do not release a DMA source before its stream has
+                        # finished. A failed drain leaves the allocations
+                        # quarantined instead of risking a use-after-free.
+                        try:
+                            self._check("cuStreamSynchronize",
+                                        self._lib.cuStreamSynchronize(stream))
+                        except BaseException:
+                            self._quarantined.append((pointer.value, host, stream))
+                            raise
+                    try:
+                        if stream.value:
+                            self._check("cuStreamDestroy_v2", self._lib.cuStreamDestroy_v2(stream))
+                            stream = ctypes.c_void_p()
+                        if host.value:
+                            self._check("cuMemFreeHost", self._lib.cuMemFreeHost(host))
+                            host = ctypes.c_void_p()
+                        if pointer.value:
+                            self._check("cuMemFree_v2", self._lib.cuMemFree_v2(pointer.value))
+                    except BaseException:
+                        self._quarantined.append((pointer.value, host, stream))
+                        raise
+                raise
 
     def free(self, handle: object) -> None:
         with self._lock, self._current():
@@ -183,7 +291,7 @@ class CudaDeviceAdapter:
         with self._lock:
             if self._closed:
                 return
-            if self._live:
+            if self._live or self._inflight_uploads or self._quarantined:
                 raise RuntimeError("release device buffers before closing CUDA adapter")
             self._check("cuDevicePrimaryCtxRelease",
                         self._lib.cuDevicePrimaryCtxRelease(self._device))

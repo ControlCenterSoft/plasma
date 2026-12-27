@@ -1,7 +1,9 @@
 import ctypes
 import hashlib
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -110,7 +112,140 @@ class ChunkDriver(FakeDriver):
         return 0
 
 
+class AsyncDriver(ChunkDriver):
+    def __init__(self, *, barrier=None):
+        self.thread_context = threading.local()
+        super().__init__()
+        self.host_buffers = {}
+        self.streams = {}
+        self.next_stream = 0x9000
+        self.barrier = barrier
+        self.sync_started = threading.Event()
+        self.enqueue_count = 0
+        self.fail_enqueue = False
+        self.fail_sync_once = False
+        for name in ("cuMemHostAlloc", "cuMemFreeHost", "cuStreamCreate",
+                     "cuStreamSynchronize", "cuStreamDestroy_v2",
+                     "cuMemcpyHtoDAsync_v2"):
+            setattr(self, name, Function(getattr(self, f"_{name}")))
+
+    def _cuCtxGetCurrent(self, output):
+        output._obj.value = getattr(self.thread_context, "current", 0x333)
+        return 0
+
+    def _cuCtxSetCurrent(self, context):
+        self.thread_context.current = context.value
+        return 0
+
+    def _cuMemHostAlloc(self, output, size, flags):
+        if flags:
+            return 2
+        buffer = ctypes.create_string_buffer(size)
+        address = ctypes.addressof(buffer)
+        self.host_buffers[address] = buffer
+        output._obj.value = address
+        return 0
+
+    def _cuMemFreeHost(self, address):
+        del self.host_buffers[address.value]
+        return 0
+
+    def _cuStreamCreate(self, output, flags):
+        if flags != 1:
+            return 2
+        self.next_stream += 1
+        self.streams[self.next_stream] = None
+        output._obj.value = self.next_stream
+        return 0
+
+    def _cuMemcpyHtoDAsync_v2(self, destination, source, size, stream):
+        if self.fail_enqueue:
+            return 2
+        self.streams[stream.value] = (destination, source, size)
+        self.enqueue_count += 1
+        return 0
+
+    def _cuStreamSynchronize(self, stream):
+        self.sync_started.set()
+        if self.fail_sync_once:
+            self.fail_sync_once = False
+            return 2
+        if self.barrier:
+            self.barrier.wait(3)
+        pending = self.streams[stream.value]
+        if pending is not None:
+            self._cuMemcpyHtoD_v2(*pending)
+            self.streams[stream.value] = None
+        return 0
+
+    def _cuStreamDestroy_v2(self, stream):
+        del self.streams[stream.value]
+        return 0
+
+
 class CudaDeviceTests(unittest.TestCase):
+    def test_inflight_stream_prevents_context_release(self):
+        driver = AsyncDriver(barrier=threading.Barrier(2))
+        with CudaDeviceAdapter(library=driver, async_upload=True,
+                               pinned_budget_bytes=8) as device:
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                first = workers.submit(device.upload, b"abcd")
+                self.assertTrue(driver.sync_started.wait(3))
+                with self.assertRaisesRegex(RuntimeError, "release device buffers"):
+                    device.close()
+                second = workers.submit(device.upload, b"1234")
+                handles = (first.result(timeout=3), second.result(timeout=3))
+            for handle in handles:
+                device.free(handle)
+            self.assertEqual(device.pinned_bytes, 0)
+        self.assertEqual(driver.releases, 1)
+
+    def test_pinned_streams_enqueue_two_models_before_both_complete(self):
+        driver = AsyncDriver(barrier=threading.Barrier(2))
+        with tempfile.TemporaryDirectory() as directory:
+            blocks = []
+            for model, data in (("chat", b"ab\x00d"), ("code", b"1234")):
+                path = Path(directory) / f"{model}.bin"
+                path.write_bytes(data)
+                blocks.append(ModelBlock(model, "weights", str(path), 0,
+                                         len(data), hashlib.sha256(data).hexdigest()))
+            with CudaDeviceAdapter(library=driver, async_upload=True,
+                                   pinned_budget_bytes=8) as device:
+                with ModelPool(8, 8, device, workers=2) as pool:
+                    futures = [pool.stage(block) for block in blocks]
+                    for future in futures:
+                        future.result(timeout=3)
+                    self.assertEqual(driver.enqueue_count, 2)
+                    self.assertEqual(device.pinned_bytes, 0)
+                    for block, data in zip(blocks, (b"ab\x00d", b"1234")):
+                        with pool.lease(block.model, block.name) as resident:
+                            self.assertEqual(device.download(resident.device_handle), data)
+                self.assertEqual(device.allocated_bytes, 0)
+        self.assertFalse(driver.host_buffers)
+        self.assertFalse(driver.streams)
+        self.assertFalse(driver.allocations)
+
+    def test_async_upload_fails_closed_and_releases_resources(self):
+        driver = AsyncDriver()
+        with CudaDeviceAdapter(library=driver, async_upload=True,
+                               pinned_budget_bytes=4) as device:
+            driver.fail_enqueue = True
+            with self.assertRaises(CudaError):
+                device.upload(b"abcd")
+            driver.fail_enqueue = False
+            driver.fail_sync_once = True
+            with self.assertRaises(CudaError):
+                device.upload(b"abcd")
+            self.assertEqual(device.pinned_bytes, 0)
+            self.assertEqual(device.allocated_bytes, 0)
+            self.assertFalse(driver.host_buffers)
+            self.assertFalse(driver.streams)
+            self.assertFalse(driver.allocations)
+            handle = device.upload(b"12345")  # Over pinned budget: sync fallback.
+            self.assertEqual(device.download(handle), b"12345")
+            self.assertEqual(driver.enqueue_count, 1)
+            device.free(handle)
+
     def test_synchronous_chunk_offsets_and_cleanup(self):
         driver = ChunkDriver()
         with CudaDeviceAdapter(library=driver) as device:

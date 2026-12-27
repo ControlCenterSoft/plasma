@@ -29,6 +29,19 @@ hashes selected matrix spans for cache identity and verifies the digest again
 on a cache miss. The full suite and the hardware report passed on that commit.
 This does not replace immutable, trusted assets for a production LLM runner.
 
+## Opt-in pinned-host stream probe — 2026-12-27
+
+The async-upload candidate was copied via the management host into a temporary
+directory on the GPU host. Its full suite passed **250/250** tests there.
+`python3 -m benchmarks.cuda_async_smoke` transferred two independent 256 KiB
+file-backed blocks using page-locked host buffers and distinct nonblocking
+CUDA streams, read both back byte for byte, and released all device and pinned
+allocations. The probe returned 14.011 ms for the complete pool staging and
+readback sequence with about 1.29 GB free VRAM before it began. The unit test
+forces both stream submissions before either synchronization returns. This
+single hardware duration is not a speedup or a measurement of DMA overlap;
+the result does not execute an LLM or prove behavior under competing loads.
+
 These are synthetic byte transfers, not two running LLMs. The smoke commands
 do not test CUDA kernel inference, asynchronous DMA overlap, quantized model
 decoding, throughput, power draw or behavior under external VRAM exhaustion.
