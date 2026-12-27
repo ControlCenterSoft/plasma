@@ -15,11 +15,15 @@ from tests.test_gguf_matrix import _gguf
 
 
 def _checkpoint(path: Path, scores: tuple[float, float],
-                *, corrupt_shared: bool = False, zero_down: bool = False):
+                *, corrupt_shared: bool = False, zero_down: bool = False,
+                norm_weights: tuple[float, float] = (1.0, 1.0),
+                norm_type: int = 0):
     identity = [[1.0, 0.0], [0.0, 1.0]]
     down = ([[[0.0, 0.0], [0.0, 0.0]]] * 2 if zero_down else
             [identity, [[2.0, 0.0], [0.0, 3.0]]])
     tensors = [
+        ("blk.0.post_attention_norm.weight", (2,), norm_type,
+         pack("<2e" if norm_type == 1 else "<2f", *norm_weights)),
         ("blk.0.ffn_gate_inp.weight", (2, 2), 0,
          pack("<4f", scores[0], 0.0, scores[1], 0.0)),
         ("blk.0.ffn_gate_exps.weight", (2, 2, 2), 0,
@@ -37,8 +41,8 @@ def _checkpoint(path: Path, scores: tuple[float, float],
         ("blk.0.ffn_down_shexp.weight", (2, 2), 0,
          _matrix([[[4.0, 0.0], [0.0, 5.0]]])),
     ]
-    path.write_bytes(_gguf(tensors))
-    return replace(read_gguf_index(path), architecture="qwen35moe")
+    path.write_bytes(_gguf(tensors, architecture="qwen35moe"))
+    return read_gguf_index(path)
 
 
 class MoETests(unittest.TestCase):

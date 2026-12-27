@@ -39,6 +39,7 @@ UNSCORED_CHECKS = (
     ("two_model_selected_expert_subgraph", "test_gguf_expert.py"),
     ("multi_model_bounded_router_logits", "test_gguf_router.py"),
     ("two_model_weighted_moe_subgraph", "test_qwen35_moe.py"),
+    ("two_model_post_moe_residual", "test_qwen35_residual.py"),
     ("verified_expert_payload_health", "test_gguf_health.py"),
     ("qwen2_byte_bpe_synthetic", "test_tokenizer.py"),
     ("exclusive_ram_gpu_multi_model_placement", "test_tiered_tasks.py"),

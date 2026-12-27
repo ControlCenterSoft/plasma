@@ -21,6 +21,7 @@ class ProgressEvidenceTests(unittest.TestCase):
             {"check": "two_model_selected_expert_subgraph", "passed": True},
             {"check": "multi_model_bounded_router_logits", "passed": True},
             {"check": "two_model_weighted_moe_subgraph", "passed": True},
+            {"check": "two_model_post_moe_residual", "passed": True},
             {"check": "verified_expert_payload_health", "passed": True},
             {"check": "qwen2_byte_bpe_synthetic", "passed": True},
             {"check": "exclusive_ram_gpu_multi_model_placement", "passed": True},

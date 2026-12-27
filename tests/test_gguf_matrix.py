@@ -17,8 +17,8 @@ def _text(value):
     return pack("<Q", len(raw)) + raw
 
 
-def _gguf(tensors):
-    metadata = (_text("general.architecture") + pack("<I", 8) + _text("test")
+def _gguf(tensors, architecture="test"):
+    metadata = (_text("general.architecture") + pack("<I", 8) + _text(architecture)
                 + _text("general.alignment") + pack("<II", 4, 32))
     directory = bytearray()
     data = bytearray()
