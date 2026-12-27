@@ -200,3 +200,26 @@ inputs. It does **not** prove that every embedding row or every layer is zero.
 The path uses CPU row decoding and has no independent full real-checkpoint
 embedding oracle, attention/recurrent phase or generated tokens. See
 [embedding limits](QWEN35_EMBEDDING.md).
+
+## Two-model selected final logits CPU probe — 2026-12-27
+
+The exact published source at `34c9ce7b4f676f813c09d52ed27eb68d0e0d9b9a`
+passed **290/290** tests locally and on the GPU host through MGM. With
+both real tokenizers and the hardware transfer, the published milestone
+report stayed at **40%**, `production_ready=false`, with **17/17**
+additional unscored checks passed. Using independent deterministic
+synthetic final hidden vectors and an explicit
+epsilon of 1e-6, `benchmarks.real_head` verified final RMSNorm weights and
+three selected output rows per file (token IDs 0, 1, 1000). It traversed
+**four** loading windows, including one normalization phase and three
+two-model candidate windows. It verified **27,952 selected weight bytes**
+under a **16,384-byte peak logical staged-weight RAM budget**.
+
+The first installed file gave sampled logits approximately 1.439694,
+5.014876 and 1.468661. All three sampled logits from the second file were
+zero. This is a second narrow warning about that installed checkpoint,
+alongside the separately observed zero embedding and selected expert paths.
+It does not prove that every output row is zero. Only CPU arithmetic ran;
+the probe has no genuine final hidden state, full-vocabulary scores,
+independent real-checkpoint oracle or generated token. See
+[final-head limits](QWEN35_HEAD.md).
