@@ -80,6 +80,20 @@ class ModelCapacityTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "tensor count mismatch"):
                 model_capacity((a, (one, two)), 100, 100)
 
+    def test_merged_file_with_zero_split_count_is_one_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            a, merged = (Path(directory) / name
+                         for name in ("a.gguf", "merged.gguf"))
+            a.write_bytes(_gguf([("w", (1, 1), 0, pack("<f", 3))]))
+            merged.write_bytes(_shard("other.weight", 0, 0, 1, "qwen4exp"))
+            self.assertIsNone(read_gguf_index(merged).split)
+            result = model_capacity((a, merged), 100, 100)
+            self.assertEqual(result["model_count"], 2)
+            self.assertEqual(result["models"][1]["shard_count"], 1)
+            merged.write_bytes(_shard("other.weight", 0, 0, 2, "qwen4exp"))
+            with self.assertRaisesRegex(ValueError, "invalid merged"):
+                read_gguf_index(merged)
+
     def test_exact_two_model_deficit_and_reserves(self):
         with tempfile.TemporaryDirectory() as directory:
             a, b = (Path(directory) / name for name in ("a.gguf", "b.gguf"))

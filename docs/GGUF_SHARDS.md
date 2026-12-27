@@ -4,7 +4,9 @@ Large GGUF checkpoints can occupy multiple files. A shard is part of one
 model, not another model. The bounded directory reader now recognizes
 `split.no` (unsigned 16-bit), `split.count` (unsigned 16-bit) and
 `split.tensors.count` (signed 32-bit) metadata. A later shard may omit the
-architecture value. The capacity preflight accepts an **ordered tuple** of
+architecture value. A complete merged file with a retained zero split count
+is treated as one file after its declared tensor count is checked. The capacity
+preflight accepts an **ordered tuple** of
 all shard paths as one model:
 
 ```python

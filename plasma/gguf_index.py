@@ -378,10 +378,16 @@ def read_gguf_index(path: str | Path) -> GGUFIndex:
                 raise ValueError("incomplete GGUF split metadata")
             number, count, total = (split_values[key] for key in
                                     ("split.no", "split.count", "split.tensors.count"))
-            if not (1 <= count <= 4096 and 0 <= number < count and
-                    tensor_count <= total <= MAX_ENTRIES and total > 0):
+            if count == 0:
+                # A merged checkpoint may retain split keys with a zero
+                # count. Only the complete single-file form is accepted.
+                if number != 0 or tensor_count != total or total <= 0:
+                    raise ValueError("invalid merged GGUF split metadata")
+            elif (1 <= count <= 4096 and 0 <= number < count and
+                  tensor_count <= total <= MAX_ENTRIES and total > 0):
+                split = GGUFSplit(number, count, total)
+            else:
                 raise ValueError("invalid GGUF split metadata")
-            split = GGUFSplit(number, count, total)
         if ((not architecture and (split is None or split.number == 0)) or
                 any(not ("a" <= char <= "z" or "0" <= char <= "9")
                     for char in architecture)):
