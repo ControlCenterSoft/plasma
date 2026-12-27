@@ -44,6 +44,13 @@ the first host read with the first GPU write; another verifies that the
 sequential path is used when RAM is full or held by another lease. A failing
 host digest never reaches the caller, even if a device block finished loading.
 
+For ordinary GPU blocks, host-only reads now begin alongside device-bound
+reads when the host allocation plus at least one full temporary GPU block
+fits currently free RAM. Device groups then use the remaining RAM budget;
+when it does not fit, the sequential path remains in use. A barrier test
+checks that ordinary host and device file reads actually overlap. This is
+parallel host I/O, not asynchronous CUDA transfer.
+
 The tests cover two models with two 4-byte blocks and only 4 bytes of RAM:
 both handles remain on an 8-byte simulated device and RAM is free for other
 work. A second test synchronizes two file reads to confirm they overlap when

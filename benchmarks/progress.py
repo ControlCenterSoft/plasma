@@ -33,6 +33,7 @@ UNSCORED_CHECKS = (
     ("bounded_gguf_tensor_directory", "test_gguf_index.py"),
     ("bounded_gguf_quantized_rows", "test_gguf_matrix.py"),
     ("two_model_weight_capacity_lower_bound", "test_model_capacity.py"),
+    ("two_model_bounded_weight_windows", "test_streaming.py"),
     ("qwen2_byte_bpe_synthetic", "test_tokenizer.py"),
     ("exclusive_ram_gpu_multi_model_placement", "test_tiered_tasks.py"),
     ("chunked_verified_device_upload", "test_streamed_transfer.py"),

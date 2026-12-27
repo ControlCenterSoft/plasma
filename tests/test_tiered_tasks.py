@@ -188,6 +188,44 @@ class TieredTaskTests(unittest.TestCase):
                 self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
                                  (0, 12))
 
+    def test_host_and_device_reads_overlap_for_ordinary_blocks(self):
+        a, b = self.block("a"), self.block("b")
+        barrier = threading.Barrier(2, timeout=3)
+        device = Device()
+        with ModelPool(8, 4, device, workers=2) as pool:
+            original = pool._loader._read
+
+            def overlapping_read(block):
+                if block.path in (a.path, b.path):
+                    barrier.wait()
+                return original(block)
+
+            pool._loader._read = overlapping_read
+            tasks = [Task("hot", "a", (Demand(a, 10.0),)),
+                     Task("cold", "b", (Demand(b, 1.0),))]
+            with use_tiered_tasks(pool, tasks) as session:
+                self.assertEqual(session.placement.actual_gpu, (("a", "weights"),))
+                self.assertEqual(session.placement.ram_only, (("b", "weights"),))
+                self.assertEqual((pool.ledger.used("ram"), pool.ledger.used("gpu")),
+                                 (4, 4))
+            pool.ledger.check()
+        self.assertFalse(device.live)
+
+    def test_bad_ordinary_host_read_never_exposes_overlapped_batch(self):
+        a = self.block("a")
+        b = self.block("b", digest="0" * 64)
+        device = Device()
+        with ModelPool(8, 4, device, workers=2) as pool:
+            tasks = [Task("hot", "a", (Demand(a, 10.0),)),
+                     Task("cold", "b", (Demand(b, 1.0),))]
+            with self.assertRaisesRegex(ValueError, "integrity"):
+                with use_tiered_tasks(pool, tasks):
+                    self.fail("unverified host bytes reached the request")
+            self.assertTrue(all(entry.pins == 0 for entry in pool._entries.values()))
+            self.assertNotIn(("b", "weights"), pool._entries)
+            pool.ledger.check()
+        self.assertFalse(device.live)
+
     def test_unrelated_admission_waits_for_all_tiered_phases(self):
         a, b, c = (self.block(name) for name in ("a", "b", "c"))
         second_loading = threading.Event()

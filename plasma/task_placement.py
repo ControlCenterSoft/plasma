@@ -332,9 +332,8 @@ def _stage_tiered_plan(pool: ModelPool, plan: TieredPlan,
     # pin releases must not wake the request's capacity-wait retry loop.
     with pool.admission():
         try:
-            # Start host-only reads while oversized device streams run if
-            # every GPU block is streamed and enough RAM remains for one
-            # reserved chunk per device worker. Host pins prevent eviction.
+            # Start host reads alongside device reads when both temporary
+            # footprints fit. Host pins prevent eviction during transfer.
             ram_capacity = pool.ledger.capacity["ram"]
             stream_workers = min(pool.workers, len(plan.gpu_only), ram_capacity)
             with pool._lock:
@@ -342,9 +341,17 @@ def _stage_tiered_plan(pool: ModelPool, plan: TieredPlan,
                 # own plan would fit in an otherwise empty pool. Prefer the
                 # sequential path when current headroom is uncertain.
                 free_ram_now = pool.ledger.available("ram")
-            overlap = bool(plan.ram_only and plan.gpu_only and chunk_bytes is not None
-                           and all(block.size > ram_capacity for block in plan.gpu_only)
-                           and plan.steady_ram_bytes + stream_workers <= free_ram_now)
+            streamed_only = bool(chunk_bytes is not None and plan.gpu_only and
+                                 all(block.size > ram_capacity for block in plan.gpu_only))
+            ordinary_only = bool(plan.gpu_only and
+                                 all(block.size <= ram_capacity for block in plan.gpu_only))
+            transfer_room = ram_capacity - plan.steady_ram_bytes
+            overlap = bool(plan.ram_only and (
+                streamed_only and plan.steady_ram_bytes + stream_workers <= free_ram_now
+                or ordinary_only and transfer_room > 0 and
+                plan.steady_ram_bytes + max(block.size for block in plan.gpu_only)
+                <= free_ram_now))
+            group_limit = transfer_room if overlap and ordinary_only else ram_capacity
             futures = (leases.enter_context(pool.stage_many_pinned(plan.ram_only))
                        if overlap else None)
             group: list[ModelBlock] = []
@@ -367,7 +374,7 @@ def _stage_tiered_plan(pool: ModelPool, plan: TieredPlan,
                     leases.enter_context(pool.stage_streamed_device_only_many(
                         tuple(streamed), chunk_bytes))
                     streamed = []
-                if group and group_bytes + block.size > pool.ledger.capacity["ram"]:
+                if group and group_bytes + block.size > group_limit:
                     leases.enter_context(pool.stage_device_only_many(tuple(group)))
                     group, group_bytes = [], 0
                 group.append(block)

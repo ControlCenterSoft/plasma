@@ -55,10 +55,12 @@ an ASCII split oracle. A sixth check evaluates bounded F32, F16, Q4_0 and
 Q8_0 and IQ4_XS GGUF rows, including two independent synthetic files with numerical
 results, selective integrity checks and malformed-format cases. A seventh
 check inspects two or more whole GGUF tensor directories to find a lower
-bound on RAM/VRAM shortfall without loading the complete weights. The separate
+bound on RAM/VRAM shortfall without loading the complete weights. An eighth
+check traverses multiple bounded windows of verified blocks for two models;
+their total exceeds the combined RAM/VRAM budget. The separate
 real-row parity command and tokenizer gate cover only selected rows and text
 cases; neither decodes a complete language model.
-All seven checks are visible without changing the default 30% score. A separate
+All eight checks are visible without changing the default 30% score. A separate
 manual chunked CUDA smoke command also passed on the target GPU; see
 [hardware validation](HARDWARE_VALIDATION.md).
 For tokenizer evidence, run on the authorized host (replace both paths):
@@ -83,6 +85,10 @@ The [model capacity preflight](MODEL_CAPACITY.md) can establish that current
 RAM and GPU headroom is insufficient even for known exact tensor bytes. It
 does not award points or claim a feasible execution plan when the shortfall is
 zero.
+The [bounded streaming window](STREAMING.md) probe can advance through
+selected rows from both real GGUF files while maintaining one row per model
+in each window. It remains unscored until full model execution and numerical
+parity are validated.
 
 The adapter in `plasma/cuda_device.py` passed a bounded round-trip with the
 real driver. On a real GPU,

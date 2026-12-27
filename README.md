@@ -80,6 +80,8 @@ See [GGUF index limits](docs/GGUF_INDEX.md) for the file-format subset.
 See [GGUF numerical reference](docs/GGUF_MATRIX.md) for the supported matrix types.
 See [whole-model capacity preflight](docs/MODEL_CAPACITY.md) for an honest
 read-only lower bound before attempting to place two or more GGUF checkpoints.
+See [bounded weight windows](docs/STREAMING.md) for a request-scoped path
+through multiple model blocks when their total exceeds RAM plus VRAM.
 The optional `python -m benchmarks.real_gguf_rows` command verifies two
 selected rows from separate local GGUF files, with GPU transfer/readback when
 `--hardware` is supplied. With `--hardware --tier-switch`, it keeps one row
