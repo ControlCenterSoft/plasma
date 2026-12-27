@@ -108,3 +108,28 @@ expert gate/up/down CPU subgraphs. It verified another 5,177,344 selected
 weight bytes over 512 windows; the first file produced 2048 nonzero output
 values, while the second produced zero on that input. This neither proves
 general checkpoint corruption nor validates full model routing semantics.
+
+## Verified selected-expert payload screen — 2026-12-27
+
+The exact published source archive at `9b2db85922c74e21f8e16848cb2c833684db6926`
+passed **275/275** unit tests on the GPU host through MGM. The hardware
+milestone report returned **40%**, `production_ready=false`, **13/13** unscored
+checks, two 256 KiB blocks transferred to and from GPU, and two real
+tokenizers each matching 26/26 committed cases. Available VRAM at that
+instant was 1,292,304,384 bytes; no model inference was performed on GPU.
+
+`benchmarks.real_model_health` inspected the complete selected expert 102
+in layer 0 of the second installed checkpoint. Its IQ4_XS gate had **0/4096**
+nonzero base-scale blocks despite **536,576 nonzero raw bytes**. The up
+matrix had **1960/4096** nonzero-scale blocks. Its Q5_K down matrix had
+**0/4096** nonzero-scale blocks and **0 nonzero raw bytes**. The gate/up/down
+scan verified 1,835,008 selected bytes in **30 windows**, each at most
+65,472 bytes. The two all-zero dequantization paths are therefore
+independent of a chosen input vector. This is a narrow diagnosis of one
+expert, not a conclusion about every layer or the model's origin.
+
+For a control, expert 69 in layer 0 of the first installed checkpoint had
+nonzero scales in gate **18,944/32,768**, up **18,944/32,768** and down
+**32,768/32,768** Q8_0 blocks. This screen alone does not establish a
+numerical oracle or full-model health. It is an unscored gate and does not
+raise the 40% milestone. See [screening limits](GGUF_HEALTH.md).
