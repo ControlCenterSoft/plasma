@@ -87,6 +87,10 @@ tensor contains only zero bytes. Its selected gate's IQ4_XS base scales
 were zero in all 4,096 blocks; the up tensor had nonzero scales in 1,960
 of its selected expert's 4,096 blocks. The file's provenance and conversion
 path remain unverified.
+The complete installed file's SHA-256 matches the publisher's digest
+`ba3134879af7f6c163fd23aa24e6b691c4a7f8bc7c2c7e4cdb6db76656aa0e80`;
+this rules out a local transfer mismatch against that published revision,
+but it does not explain the publisher's zeroed quantization scales.
 
 ## Bounded router candidate — 2026-12-27
 

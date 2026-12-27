@@ -55,7 +55,12 @@ in all 4,096 blocks. The published
 stores the base scale in
 the first two bytes of each 136-byte block; a zero base scale produces
 zero decoded weights. This identifies a checkpoint data limitation for the
-tested experts, without establishing how those bytes were produced.
+tested experts, without establishing how those bytes were produced. The
+local file's full SHA-256 is
+`ba3134879af7f6c163fd23aa24e6b691c4a7f8bc7c2c7e4cdb6db76656aa0e80`,
+matching the [publisher's recorded digest](https://huggingface.co/groxaxo/Qwen3.6-35B-A3B-Abliterated-Heretic-GGUF/blob/932b284aaa77ead40f4762927c66cbdf1da953f7/Qwen3.6-35B-A3B-Abliterated-Heretic-IQ4_XS.gguf).
+The zeros are present in that published file, not introduced by a local
+truncated transfer. A different checkpoint still needs independent validation.
 
 This subgraph takes an already prepared hidden vector. It does not run
 embedding, normalization, attention, the gated recurrent branch, residuals,
