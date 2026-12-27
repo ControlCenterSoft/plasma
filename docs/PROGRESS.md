@@ -70,8 +70,12 @@ bounded verified 3D row windows, original CPU SwiGLU arithmetic and safe
 two-model lookahead. An eleventh check ranks raw expert-router logits from
 two or more files using verified bounded rows and deterministic tie handling;
 it does not apply model-specific routing weights or execute a complete layer.
-Neither check runs attention, the recurrent path or token generation. All
-eleven checks are visible without changing the default 30% score. A separate
+The twelfth check evaluates normalized top-k selected experts and a
+sigmoid-gated shared expert for two or more GGUF files through bounded,
+independently verified CPU windows. A synthetic numerical oracle validates
+the arithmetic, but there is no independent full real-model MoE oracle yet.
+None of these checks runs attention, the recurrent path or token generation. All
+twelve checks are visible without changing the default 30% score. A separate
 manual chunked CUDA smoke command also passed on the target GPU; see
 [hardware validation](HARDWARE_VALIDATION.md).
 An opt-in bounded pinned-host CUDA stream path can now submit two model
@@ -112,7 +116,10 @@ The [selected expert CPU subgraph](GGUF_EXPERT.md) walks all gate/up/down
 rows for two selected experts while retaining only bounded verified windows.
 The [router-logit probe](GGUF_ROUTER.md) checks two real files against an
 independent full-row arithmetic oracle and chooses raw top-k IDs. It has no
-automatic expert weighting, full layer or GPU arithmetic.
+automatic expert weighting or GPU arithmetic. The separate
+[bounded MoE subgraph](QWEN35_MOE.md) now applies an explicit Qwen35 top-k
+weighting rule and evaluates shared plus routed experts; it remains a CPU
+reference without a full model forward or a real-checkpoint numerical oracle.
 The unscored check remains separate from the complete reader, two-model
 inference and hardware parity gates. The percentage stays at 40% on the
 measured host because none of those remaining gates have a passing full-model

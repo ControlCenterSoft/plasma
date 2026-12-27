@@ -59,8 +59,10 @@ A bounded router-logit path evaluates the candidate scores of all experts
 from two or more GGUF files and reports raw top-k IDs. Three-file synthetic
 tests and a two-file real probe validate the row order and arithmetic. An
 optional diagnostic sends each model's top ID to the selected-expert CPU
-path. It does not yet apply model-specific expert weighting or run a
-complete layer.
+path. A separate bounded CPU reference now applies normalized top-k weights,
+evaluates each selected expert and adds a sigmoid-gated shared expert for
+two or more files. It is one feed-forward subgraph; recurrent state,
+attention, residuals and token generation remain to be implemented.
 An optional tiered request path can release a verified GPU block's host copy,
 so two models can fit across RAM and VRAM even when their combined blocks do
 not fit RAM alone. A synthetic two-block chunked transfer passed on the GPU;
@@ -96,6 +98,8 @@ See [selected expert execution](docs/GGUF_EXPERT.md) for the two-checkpoint
 subgraph, read-only hardware probe and its observed checkpoint limitation.
 See [bounded router logits](docs/GGUF_ROUTER.md) for multi-checkpoint top-k
 selection and its numerical and architectural limits.
+See [bounded MoE subgraph](docs/QWEN35_MOE.md) for selected and shared expert
+aggregation, numerical tests and its remaining real-checkpoint oracle gap.
 See [whole-model capacity preflight](docs/MODEL_CAPACITY.md) for an honest
 read-only lower bound before attempting to place two or more GGUF checkpoints.
 See [qwen35moe structural inventory](docs/QWEN35_MANIFEST.md) for a complete
