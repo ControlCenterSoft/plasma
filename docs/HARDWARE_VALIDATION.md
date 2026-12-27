@@ -174,3 +174,29 @@ expert. The probe did not compute the preceding attention/recurrent branch,
 read token embeddings, generate tokens, use GPU inference kernels, or compare
 the real residuals with an independent full-model oracle. Scheduled lookahead
 is not a measured physical transfer speedup. See [phase limits](QWEN35_RESIDUAL.md).
+
+## Two-model text-to-embedding CPU probe — 2026-12-27
+
+The exact published source at `1dc500d93ad596d3fa3ff3397df657505e1c0bb8`
+passed **286/286** tests locally and on the GPU host through MGM. The
+hardware and both tokenizer gates still reported **40%**,
+`production_ready=false`, with **16/16** unscored checks passed. The
+read-only `benchmarks.real_embeddings` probe tokenized `Hello world` and
+`Some code` separately with the two installed Qwen35 GGUF inventories,
+obtaining two token IDs per file. It verified **6,528** selected row bytes
+over two shared loading windows, each with rows from both files, under a
+**3,264-byte logical staged-weight RAM budget**. Both files had 2,048-wide
+embeddings. The first file's selected row reports included nonzero values;
+the second file's two selected text-token rows decoded to all zeros.
+No input text or full embedding vectors are reported by the CLI.
+
+A separate read-only sample of token IDs 0, 1, 255, 10,000, 50,000, 100,000
+and 200,000 verified another **22,848 selected bytes** under the same
+3,264-byte bound. All seven sampled rows of the second file decoded to
+2,048 zeros, whereas the first file's sampled rows each contained between
+2,005 and 2,035 nonzero values. This is strong evidence that the sampled
+embedding rows of the second installed checkpoint are unusable as model
+inputs. It does **not** prove that every embedding row or every layer is zero.
+The path uses CPU row decoding and has no independent full real-checkpoint
+embedding oracle, attention/recurrent phase or generated tokens. See
+[embedding limits](QWEN35_EMBEDDING.md).
