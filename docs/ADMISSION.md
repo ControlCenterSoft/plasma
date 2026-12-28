@@ -19,7 +19,10 @@ complete or cancel individual reservations based on actual I/O events.
 
 ## Remaining gaps
 
-No real I/O, allocation, GPU kernels, model decoding, KV-cache, multi-model
-residency, or streaming expert executor is implemented. Before production,
-add an asynchronous loader, transfer event IDs, cancellation and rollback,
-buffer lifetime checks, and resource admission under concurrency.
+The separate `ModelPool` module now performs bounded, verified file reads
+and keeps independent blocks from multiple models in RAM, with an optional
+device adapter. This admission helper still only plans logical allocations.
+Real CUDA allocation and kernels, model decoding, KV-cache, and streaming
+expert execution remain pending. Before production, add actual transfer
+event IDs, cancellation, pinned buffer lifetime checks, and real hardware
+admission under concurrency.
