@@ -57,7 +57,7 @@ On the authorized GPU host after compiling the library above:
 python3 -m benchmarks.real_gpu_expert_window \
   /trusted/first-q8.gguf /trusted/second-iq4.gguf \
   --library /tmp/plasma-quantized-dots.so \
-  --expert-a 69 --expert-b 120 --layer 0 --rows 4
+  --expert-a 69 --expert-b 120 --layer 0 --first-row 41 --rows 4
 ```
 
 The probe reports per-model partial gate outputs and maximum absolute error,

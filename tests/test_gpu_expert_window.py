@@ -95,6 +95,14 @@ class GpuExpertWindowTests(unittest.TestCase):
             execute_gate_window(self.indices, (0, 0), self.vectors, device)
         self.assertEqual(device.allocated_bytes, 0)
 
+    def test_selected_nonzero_row_offset_per_model(self):
+        device = _BasisDevice()
+        result = execute_gate_window(self.indices, (0, 0), self.vectors,
+                                     device, first_row=2, rows=2)
+        self.assertEqual(result["outputs"], [[3.0, 4.0], [7.0, 8.0]])
+        self.assertEqual((device.uploads, device.calls, device.allocated_bytes),
+                         (4, 2, 0))
+
     def test_rejects_duplicate_file_bad_window_and_nonfinite_vector(self):
         for indices, experts, vectors, rows in (
                 ((self.indices[0], self.indices[0]), (0, 0), self.vectors, 4),
