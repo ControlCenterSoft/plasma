@@ -330,3 +330,27 @@ move an actively pinned model, stream full weights, measure transfer
 latency/overlap, run a whole LLM or generate tokens.
 The recomputed hardware plus two-tokenizer report stayed at **40/100**,
 `production_ready=false`, with **20/20** unscored checks.
+
+## Two-model selected expert gate windows — 2026-12-28
+
+The exact source at `fc4012c1e47ef1934b0f235208f79bc18eb9f450`
+passed **304/304** tests locally and on the authorized RTX 2080 Ti host
+through MGM. The original CUDA source compiled on that host. A read-only
+probe selected layer-0 expert 69 from the Q8_0 file and expert 120 from a
+distinct IQ4_XS file. Both supplied hidden vectors were deterministic F32
+data. Rows 41–44 for each model were verified and leased together. The
+shared pool charged **13,056 bytes of weights to RAM and 13,056 to VRAM**;
+the device made eight uploads to eight independent retained handles. Two
+calculations used the same handles. Model A's four partial gate outputs
+were approximately `[-0.1987, -0.1121, 0.3848, 0.0000]`, model B's
+`[-0.2234, -0.3193, -0.3317, 0.0766]`. The largest absolute difference
+against the CPU GGUF reference was **2.81e-8**. All handles were freed.
+
+The initial rows 0–3 of expert 120 gave zero gate outputs, despite nonzero
+base scales, because their encoded subscales cancelled them. The selected
+later window establishes nonzero output for both files in this bounded
+operator; it does not qualify every expert or the complete checkpoint.
+The hardware and two-file tokenizer report remains **40/100**,
+`production_ready=false`, with **21/21** additional unscored checks and
+**26/26** tokenizer cases per file. No tokens were generated, no physical
+stream overlap was measured, and the active model was not switched.
