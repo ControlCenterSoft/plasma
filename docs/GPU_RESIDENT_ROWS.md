@@ -40,3 +40,27 @@ This is a row-level placement test, not a whole-model RAM/VRAM switch,
 concurrent LLM decoding, measured transfer overlap or a production backend.
 Device execution uses short GPU streams and does not retain activation or
 KV state. It has no performance or full-model numerical parity claim.
+
+## Selected expert gate output window
+
+`plasma/gpu_expert_window.py` extends the same lease and ledger to one to
+four output rows per model from a chosen 3D expert gate tensor. A request
+retains up to eight independent GPU handles from two distinct GGUF files,
+compares each raw Q8_0/IQ4_XS GPU dot against its verified CPU reference,
+then repeats the calculation without re-uploading weights. The input hidden
+vectors are supplied by the caller; this path does not choose experts or
+execute a full MoE layer.
+
+On the authorized GPU host after compiling the library above:
+
+```bash
+python3 -m benchmarks.real_gpu_expert_window \
+  /trusted/first-q8.gguf /trusted/second-iq4.gguf \
+  --library /tmp/plasma-quantized-dots.so \
+  --expert-a 69 --expert-b 120 --layer 0 --rows 4
+```
+
+The probe reports per-model partial gate outputs and maximum absolute error,
+as well as logical weight bytes retained in RAM and VRAM. It does not
+measure physical stream overlap, model-scale transfer, full inference,
+throughput or token generation.

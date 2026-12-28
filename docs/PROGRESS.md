@@ -115,6 +115,11 @@ the shared ModelPool ledger and two separate calculations, plus a bounded
 task-priority switch between one GPU row and one RAM row. Actual device
 results require separate hardware runs and do not award the measured
 device-backend gate; see [resident-row limits](GPU_RESIDENT_ROWS.md).
+The twenty-first unscored check holds up to four selected expert gate rows
+per model in one shared RAM/VRAM batch. It tests independent row outputs,
+two calls on retained handles and failure cleanup. A separate GPU run is
+required for real-checkpoint arithmetic; a partial gate window cannot award
+the measured backend or concurrent full-model inference gates.
 For tokenizer evidence, run on the authorized host (replace both paths):
 
 ```bash

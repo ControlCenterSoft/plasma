@@ -30,7 +30,8 @@ class ProgressEvidenceTests(unittest.TestCase):
             {"check": "chunked_verified_device_upload", "passed": True},
             {"check": "two_model_f32_cuda_abi_boundary", "passed": True},
             {"check": "two_model_quantized_cuda_abi_boundary", "passed": True},
-            {"check": "two_model_resident_gpu_pool_lifetime", "passed": True}])
+            {"check": "two_model_resident_gpu_pool_lifetime", "passed": True},
+            {"check": "two_model_gpu_expert_gate_window", "passed": True}])
         self.assertFalse(next(g for g in result["gates"]
                               if g["gate"] == "cuda_two_model_roundtrip")["passed"])
 
