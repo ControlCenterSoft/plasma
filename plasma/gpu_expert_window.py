@@ -13,22 +13,20 @@ from .multimodel import ModelPool
 from .task_placement import Demand, Task, use_tasks
 
 
-def execute_gate_window(indices, experts, vectors, device, *, layer=0,
-                        first_row=0, rows=4):
-    """Keep up to four selected gate rows per model pinned during two GPU calls.
-
-    The two files and output rows must be independent. Host bytes are verified
-    by the GGUF index and again by ModelPool staging. The caller owns `device`.
-    """
-    if (len(indices) != 2 or len(experts) != 2 or len(vectors) != 2
+def _prepare_gate_rows(indices, experts, vectors, models, layer, first_row, rows):
+    """Select independently verified rows for up to eight model/row pairs."""
+    count = len(indices)
+    if (not 2 <= count <= 8 or count != len(experts) or count != len(vectors)
+            or count != len(models) or len(set(models)) != count
             or type(layer) is not int or layer < 0
             or type(first_row) is not int or first_row < 0
-            or type(rows) is not int or not 1 <= rows <= 4):
-        raise ValueError("two model inputs and a bounded expert row window required")
+            or type(rows) is not int or not 1 <= rows <= 4
+            or count * rows > 8):
+        raise ValueError("2-8 model inputs and at most eight expert rows required")
     identities = [(stat(index.path).st_dev, stat(index.path).st_ino)
                   for index in indices]
-    if identities[0] == identities[1]:
-        raise ValueError("two distinct model files required")
+    if len(set(identities)) != count:
+        raise ValueError("distinct model files required")
     for expert in experts:
         if type(expert) is not int or expert < 0:
             raise ValueError("invalid expert ID")
@@ -36,7 +34,7 @@ def execute_gate_window(indices, experts, vectors, device, *, layer=0,
     matrices = tuple(tuple(matrix_expert_rows_from_index(
         index, model, f"blk.{layer}.ffn_gate_exps.weight", expert,
         first_row + offset, 1) for offset in range(rows))
-        for index, model, expert in zip(indices, ("model-a", "model-b"), experts))
+        for index, model, expert in zip(indices, models, experts))
     width = matrices[0][0].cols
     if (width > 4096 or any(matrix.cols != width or
                            matrix.type_code not in (8, 23)
@@ -51,6 +49,21 @@ def execute_gate_window(indices, experts, vectors, device, *, layer=0,
         raise ValueError("invalid hidden vector") from error
     if any(not isfinite(value) for vector in inputs for value in vector):
         raise ValueError("nonfinite F32 hidden vector")
+    return matrices, inputs
+
+
+def execute_gate_window(indices, experts, vectors, device, *, layer=0,
+                        first_row=0, rows=4):
+    """Keep up to four selected gate rows per model pinned during two GPU calls.
+
+    The two files and output rows must be independent. Host bytes are verified
+    by the GGUF index and again by ModelPool staging. The caller owns `device`.
+    """
+    if len(indices) != 2:
+        raise ValueError("two model inputs required for resident gate probe")
+    matrices, inputs = _prepare_gate_rows(indices, experts, vectors,
+                                          ("model-a", "model-b"), layer,
+                                          first_row, rows)
 
     flat = tuple(matrix for group in matrices for matrix in group)
     budget = sum(matrix.block.size for matrix in flat)

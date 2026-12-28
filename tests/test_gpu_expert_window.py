@@ -4,9 +4,11 @@ import tempfile
 import unittest
 from pathlib import Path
 from struct import pack, pack_into, unpack_from
+from threading import Lock
 
 from plasma.gguf_index import read_gguf_index
 from plasma.gpu_expert_window import execute_gate_window
+from plasma.gpu_expert_priority import execute_task_gate_windows
 from tests.test_gguf_matrix import _gguf
 
 
@@ -17,6 +19,7 @@ class _BasisDevice:
         self.uploads = 0
         self.calls = 0
         self.wrong_result = wrong_result
+        self.lock = Lock()
 
     def memory_info(self):
         return (1 << 30, 2 << 30)
@@ -26,11 +29,12 @@ class _BasisDevice:
         return sum(len(payload) for payload in self.live.values())
 
     def upload(self, payload):
-        handle = self.next_handle
-        self.next_handle += 1
-        self.live[handle] = payload
-        self.uploads += 1
-        return handle
+        with self.lock:
+            handle = self.next_handle
+            self.next_handle += 1
+            self.live[handle] = payload
+            self.uploads += 1
+            return handle
 
     def free(self, handle):
         del self.live[handle]
@@ -102,6 +106,52 @@ class GpuExpertWindowTests(unittest.TestCase):
         self.assertEqual(result["outputs"], [[3.0, 4.0], [7.0, 8.0]])
         self.assertEqual((device.uploads, device.calls, device.allocated_bytes),
                          (4, 2, 0))
+
+    def test_priority_rebalances_four_rows_between_two_models(self):
+        device = _BasisDevice()
+        result = execute_task_gate_windows(
+            self.indices, (0, 0), self.vectors, device,
+            ((10.0, 1.0), (1.0, 10.0)), 952, rows=4)
+        self.assertEqual([phase["gpu_rows_per_model"] for phase in result["phases"]],
+                         [[3, 1], [1, 4]])
+        for phase in result["phases"]:
+            self.assertEqual(phase["outputs"], [[1.0, 2.0, 3.0, 4.0],
+                                                 [5.0, 6.0, 7.0, 8.0]])
+            self.assertEqual(phase["ram_weight_bytes"], 1632)
+            self.assertLessEqual(phase["gpu_weight_bytes"], 952)
+            self.assertEqual(phase["max_gpu_absolute_error"], 0)
+        self.assertEqual(device.allocated_bytes, 0)
+
+    def test_three_distinct_models_share_one_constrained_gpu_budget(self):
+        third = self.paths[0].parent / "c.gguf"
+        rows = [pack("<e", 1) + bytes([value] + [0] * 31)
+                + (pack("<e", 0) + bytes(32)) * 7 for value in (9, 10, 11, 12)]
+        third.write_bytes(_gguf([("blk.0.ffn_gate_exps.weight",
+                                  (256, 4, 1), 8, b"".join(rows))]))
+        indices = self.indices + (read_gguf_index(third),)
+        vectors = self.vectors + (self.vectors[0],)
+        device = _BasisDevice()
+        result = execute_task_gate_windows(
+            indices, (0, 0, 0), vectors, device,
+            ((10, 1, 1), (1, 1, 10)), 952, rows=2)
+        self.assertEqual(result["models"], 3)
+        self.assertEqual([phase["gpu_rows_per_model"] for phase in result["phases"]],
+                         [[2, 1, 1], [1, 1, 2]])
+        for phase in result["phases"]:
+            self.assertEqual(phase["outputs"], [[1.0, 2.0], [5.0, 6.0],
+                                                 [9.0, 10.0]])
+        self.assertEqual(device.allocated_bytes, 0)
+
+    def test_priority_gpu_mismatch_releases_rows_and_rejects_bad_heat(self):
+        device = _BasisDevice(wrong_result=True)
+        with self.assertRaisesRegex(AssertionError, "differs from CPU"):
+            execute_task_gate_windows(self.indices, (0, 0), self.vectors,
+                                      device, ((10, 1),), 952, rows=4)
+        self.assertEqual(device.allocated_bytes, 0)
+        with self.assertRaisesRegex(ValueError, "heat"):
+            execute_task_gate_windows(self.indices, (0, 0), self.vectors,
+                                      _BasisDevice(), ((10, float("nan")),),
+                                      952, rows=4)
 
     def test_rejects_duplicate_file_bad_window_and_nonfinite_vector(self):
         for indices, experts, vectors, rows in (

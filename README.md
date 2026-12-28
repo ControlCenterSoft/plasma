@@ -147,4 +147,6 @@ and independent real-file CPU comparison. It is not a full quantized layer.
 The [resident-row GPU probe](docs/GPU_RESIDENT_ROWS.md) keeps two verified
 model slices charged to the common RAM/VRAM ledger across two GPU dot calls.
 It also tests a task-priority switch when only one selected row fits VRAM.
-These are narrow experiments without token generation.
+Selected expert gate windows from two or more distinct models can now change
+their GPU row placement when task heat changes between leases; cold rows
+stay verified in RAM. These are narrow experiments without token generation.

@@ -64,3 +64,31 @@ The probe reports per-model partial gate outputs and maximum absolute error,
 as well as logical weight bytes retained in RAM and VRAM. It does not
 measure physical stream overlap, model-scale transfer, full inference,
 throughput or token generation.
+
+## Task-aware expert row placement
+
+`plasma/gpu_expert_priority.py` accepts 2–8 distinct GGUF files and at most
+eight selected rows in one request. It keeps every row's verified host copy
+in the shared pool, selects a GPU subset from task heat and the VRAM weight
+budget, and evaluates the remaining rows with the CPU reference. A later
+request can change task priorities after the first lease ends. The same
+pool remains open, so unchanged rows do not require new host reads. The
+test suite exercises two-model and three-model priority changes, numerical
+results and cleanup on a mismatched GPU result.
+
+For two known Q8_0/IQ4_XS checkpoints, the read-only hardware command
+chooses a VRAM budget for three Q8_0 rows plus one IQ4_XS row:
+
+```bash
+python3 -m benchmarks.real_gpu_expert_priority \
+  /trusted/first-q8.gguf /trusted/second-iq4.gguf \
+  --library /tmp/plasma-quantized-dots.so \
+  --expert-a 69 --expert-b 120 --layer 0 --first-row 41 --rows 4
+```
+
+The probe requires an observable GPU row-placement change and nonzero
+partial outputs from both files. Its logical ledger counts selected weight
+bytes, not transfer staging, activation/output allocations or KV state.
+The GPU choice changes **between** leases, without preempting an active
+inference request. There is no full-model decoding or physical overlap
+measurement in this probe.

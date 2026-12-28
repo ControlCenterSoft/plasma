@@ -120,6 +120,12 @@ per model in one shared RAM/VRAM batch. It tests independent row outputs,
 two calls on retained handles and failure cleanup. A separate GPU run is
 required for real-checkpoint arithmetic; a partial gate window cannot award
 the measured backend or concurrent full-model inference gates.
+The same check now includes task-aware expert row placement for two and
+three distinct fixture models. Under a constrained VRAM weight budget,
+two request phases choose different GPU subsets while all selected rows
+stay verified in RAM. A real two-model command checks the priority switch
+on hardware. These additions remain within the twenty-first unscored check
+and do not change the published 40-point result.
 For tokenizer evidence, run on the authorized host (replace both paths):
 
 ```bash
